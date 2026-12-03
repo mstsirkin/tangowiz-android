@@ -32,6 +32,17 @@ object ResourceProgress {
 }
 data class BundleSnapshot(val directory:File,val version:String,val archiveHash:String,val formatVersion:Int=1){val catalog get()=File(directory,"catalog.bin");val model get()=File(directory,"nmfp.tflite")}
 data class ResourceFile(val bytes:Long,val sha256:String)
+private val requiredResources = setOf("catalog.bin", "nmfp.tflite")
+private val supportedResources = requiredResources + setOf(
+ "orchestra-keywords.json", ConfidenceCalibration.FILE_NAME, DjPriorTable.FILE_NAME,
+ EndingReferenceData.FILE_NAME, LyricsLinks.FILE_NAME
+)
+
+internal fun resourceNamesForInstall(declared: Set<String>): Set<String> {
+ require(declared.containsAll(requiredResources) && declared.all { it in supportedResources })
+ return declared
+}
+
 data class ResourceManifest(val version:String,val archiveUrl:String,val archive:ResourceFile,val files:Map<String,ResourceFile>,val json:JSONObject,val formatVersion:Int=1){
  companion object {
   fun parse(json:JSONObject):ResourceManifest {
@@ -40,7 +51,7 @@ data class ResourceManifest(val version:String,val archiveUrl:String,val archive
     val version=json.getString("bundleVersion");require(version.isNotBlank()&&version.length<=128)
     fun file(j:JSONObject,max:Long):ResourceFile{val size=j.getLong("bytes");val hash=j.getString("sha256").lowercase();require(size in 1..max&&hash.matches(Regex("[0-9a-f]{64}")));return ResourceFile(size,hash)}
     val a=json.getJSONObject("archive");val url=a.getString("url");require(URL(url).protocol=="https"||URL(url).host in setOf("127.0.0.1","localhost"))
-    val f=json.getJSONObject("files");val required=setOf("catalog.bin","nmfp.tflite");val names=f.keys().asSequence().toSet();require(names.containsAll(required)&&names.all{it in required||it in setOf("orchestra-keywords.json",ConfidenceCalibration.FILE_NAME,DjPriorTable.FILE_NAME,EndingReferenceData.FILE_NAME,LyricsLinks.FILE_NAME)})
+    val f=json.getJSONObject("files");resourceNamesForInstall(f.keys().asSequence().toSet())
     val files=mutableMapOf("catalog.bin" to file(f.getJSONObject("catalog.bin"),8L*1024*1024*1024),"nmfp.tflite" to file(f.getJSONObject("nmfp.tflite"),512L*1024*1024))
     if(f.has(EndingReferenceData.FILE_NAME))files[EndingReferenceData.FILE_NAME]=file(f.getJSONObject(EndingReferenceData.FILE_NAME),EndingReferenceData.MAX_BYTES.toLong())
     if(f.has(LyricsLinks.FILE_NAME))files[LyricsLinks.FILE_NAME]=file(f.getJSONObject(LyricsLinks.FILE_NAME),LyricsLinks.MAX_BYTES.toLong())

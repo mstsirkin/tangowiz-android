@@ -37,7 +37,7 @@ object ResourceValidation {
   manifestStatus=503;val transient=runCatching{s.check(false)}.exceptionOrNull();check(transient is IOException&&transient !is AppUpdateRequired);manifestStatus=404;expect<AppUpdateRequired>{s.check(false)};manifestStatus=200;checks.put("404 format retired differs from 503/network retry")
   manifest.put("formatVersion",3);expect<AppUpdateRequired>{s.check(false)};manifest.put("formatVersion",1);checks.put("incompatible manifest requests app update")
   manifest=manifest(archive,catalog,model,"bad-hash");manifest.getJSONObject("archive").put("sha256","0".repeat(64));expect<IOException>{s.check(true)};check(s.current()!!.directory==first.directory);checks.put("bad archive hash cannot replace current bundle")
-  archive=zip(listOf("catalog.bin" to catalog,"nmfp.tflite" to model,"../evil" to byteArrayOf(1)));manifest=manifest(archive,catalog,model,"unsafe");expect<IOException>{s.check(true)};check(s.current()!!.directory==first.directory);checks.put("ZIP traversal/extra entries rejected before activation")
+  archive=zip(listOf("catalog.bin" to catalog,"nmfp.tflite" to model,"../evil" to byteArrayOf(1)));manifest=manifest(archive,catalog,model,"unsafe");expect<IOException>{s.check(true)};check(s.current()!!.directory==first.directory);checks.put("Unsafe ZIP paths rejected before activation")
   val normalZip=zip(listOf("catalog.bin" to catalog,"nmfp.tflite" to model))
   archive=normalZip.copyOf();val from="nmfp.tflite".toByteArray();val to="catalog.bin".toByteArray();for(pos in 0..archive.size-from.size){if(from.indices.all{archive[pos+it]==from[it]})to.copyInto(archive,pos)}
   manifest=manifest(archive,catalog,model,"duplicate");expect<IOException>{s.check(true)};check(s.current()!!.directory==first.directory);checks.put("duplicate ZIP entries rejected")
@@ -65,6 +65,14 @@ object ResourceValidation {
   var swapError:Throwable?=null;var readBundle:BundleSnapshot?=null;val swap=Thread{try{swapping.check(true)}catch(e:Throwable){swapError=e}};swap.start();check(renamed.await(15,java.util.concurrent.TimeUnit.SECONDS))
   val cleaner=Thread{s.cleanupUnused();cleaned.countDown()};val reader=Thread{readBundle=s.current();read.countDown()};cleaner.start();reader.start();Thread.sleep(150);check(cleaned.count==1L&&read.count==1L);commit.countDown();swap.join(15000);cleaner.join(15000);reader.join(15000)
   check(swapError==null&&!swap.isAlive&&!cleaner.isAlive&&!reader.isAlive);check(readBundle!!.directory==s.current()!!.directory&&s.current()!!.catalog.isFile);checks.put("activation lock excludes concurrent cleanup and AtomicFile readers until pointer commit")
+  val optionalFiles=listOf("future-metadata.json" to byteArrayOf(1), "extensions/notes.txt" to byteArrayOf(2))
+  archive=zip(listOf("catalog.bin" to catalog,"nmfp.tflite" to model)+optionalFiles)
+  manifest=manifest(archive,catalog,model,"future-members")
+  manifest.getJSONObject("files").put("future-metadata.json",JSONObject().put("future_schema",7))
+  s.check(true)
+  check(s.current()!!.archiveHash==hash(archive))
+  check(optionalFiles.none{File(s.current()!!.directory,it.first).exists()})
+  checks.put("Unknown manifest and ZIP members are skipped while known files are installed")
   val report=JSONObject().put("status","passed").put("checks",checks).put("count",checks.length());File(i.targetContext.filesDir,"resource-validation.json").writeText(report.toString(2));i.finish(0,Bundle().apply{putString("summary",report.toString())})
  }catch(e:Throwable){val r=JSONObject().put("status","failed").put("checks",checks).put("error",e.stackTraceToString());File(i.targetContext.filesDir,"resource-validation.json").writeText(r.toString(2));i.finish(1,Bundle().apply{putString("error",e.stackTraceToString())})}}
  private inline fun <reified T:Throwable> expect(block:()->Unit){val error=runCatching{block()}.exceptionOrNull();check(error is T){"Expected ${T::class.java.simpleName}, got $error"}}
