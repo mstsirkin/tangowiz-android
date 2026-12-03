@@ -96,6 +96,14 @@ Phone 0.5.4 adds separate **Pause** and **Cancel download** controls. Pause stop
 
 **Check app update** checks published phone APK releases, including the current prerelease phone series, and offers a download button only for a newer version. The button opens the APK URL using Android’s default browser/link handler; no browser package is forced. This check is independent of the library download.
 
+Recognition results offer **Listen** when the installed catalog has a public
+recording link. The button opens the artist's page, Bandcamp, YouTube or
+another public player in the browser. **ES** opens the original lyrics.
+**EN** opens a Google-translated view for supported lyric webpages. Document
+links such as PDFs show **ES** alone. The optional resource files store URLs
+bound to the installed catalog checksum.
+
+
 Phone/watch 0.5.5 add manual recognition reset with a two-second look-back. On the phone, tap ↺ beside Pause/Resume. On the watch, tap the current orchestra in controls or the full-screen display. Reset starts a fresh matching session seeded with the latest 16,000 captured mono 8 kHz samples, discarding older matching state and pending speed results. The resident model/index, saved history and microphone selection are retained. Diagnostic/audio logs begin a new session including the two-second overlap. Paused identification stays paused. Update both phone and watch for the new reset command; the face and resource bundle are unchanged.
 
 Phone/watch 0.5.8 load optional orchestra display-name data from the resource bundle and fit supplied keywords into the existing watch name area. Di Sarli can be larger than Carlos; approved short names such as Caló and appended aliases such as LJD are supported. Unknown, ambiguous or nonfitting names retain their original styling. No keyword table is bundled in either APK. Without resource data or a supplied hint, the watch retains uniform styling. The small table is an optional member of the same resource ZIP as the index, song metadata and model, using the existing complete-bundle download and validation. See [KEYWORDS.md](KEYWORDS.md) for data and backward-compatible capability handling.

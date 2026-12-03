@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A native recording group; source IDs and unmodified metadata remain available for diagnostics. */
-data class Candidate(val id:String,val orchestra:String,val title:String,val singer:String="",val year:String="",val score:Double=0.0,val confidence:Int=0,val speed:Double=1.0,val groupId:String=id,val sourceIds:List<String> =listOf(id),val metadataAlternatives:Map<String,List<String>> =emptyMap(),val rawJson:String="",val presentationContributors:List<String> =emptyList(),val djRequested:Boolean=false,val djAvailable:Boolean=false,val djVersion:String="",val djSong:Double=0.0,val djOrchestra:Double=0.0,val djPair:Double=0.0,val lyricsAvailable:Boolean=false,val lyricsUrl:String?=null){
+data class Candidate(val id:String,val orchestra:String,val title:String,val singer:String="",val year:String="",val score:Double=0.0,val confidence:Int=0,val speed:Double=1.0,val groupId:String=id,val sourceIds:List<String> =listOf(id),val metadataAlternatives:Map<String,List<String>> =emptyMap(),val rawJson:String="",val presentationContributors:List<String> =emptyList(),val djRequested:Boolean=false,val djAvailable:Boolean=false,val djVersion:String="",val djSong:Double=0.0,val djOrchestra:Double=0.0,val djPair:Double=0.0,val lyricsAvailable:Boolean=false,val lyricsUrl:String?=null,val listeningUrl:String?=null){
  val djPercent:Double get()=djSong+djOrchestra+djPair
  val rankingScore:Double get()=if(djRequested&&djAvailable)DjPriorTable.adjusted(score,djPercent) else score
  val aliases: Set<String> get()=(sourceIds+id).filter{it.isNotBlank()}.toSet()

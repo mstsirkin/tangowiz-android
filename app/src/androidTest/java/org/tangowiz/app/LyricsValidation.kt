@@ -17,6 +17,8 @@ import java.util.zip.ZipOutputStream
 
 object LyricsValidation {
     private const val URL = "https://example.org/lyrics#words"
+    private const val PDF = "https://example.org/lyrics.pdf"
+    private const val LISTEN = "https://artist.bandcamp.com/track/recording"
 
     private fun catalog(flag: Boolean): ByteArray {
         val strings = "\u0000recording\u0000A tango\u0000An orchestra\u0000".toByteArray()
@@ -46,10 +48,10 @@ object LyricsValidation {
         return data.array()
     }
 
-    private fun findBook(view: View): View? {
-        if (view.contentDescription == "Open lyrics") return view
+    private fun findButton(view: View, description: String): View? {
+        if (view.contentDescription == description) return view
         if (view is ViewGroup)
-            for (index in 0 until view.childCount) findBook(view.getChildAt(index))?.let { return it }
+            for (index in 0 until view.childCount) findButton(view.getChildAt(index), description)?.let { return it }
         return null
     }
 
@@ -59,12 +61,14 @@ object LyricsValidation {
             fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }
             fun spec(bytes: ByteArray) = JSONObject().put("bytes", bytes.size).put("sha256", hash(bytes))
-            fun install(flag: Boolean) {
+            fun install(flag: Boolean, lyrics: String = URL, listening: Boolean = flag) {
                 val catalog = catalog(flag)
                 val files = linkedMapOf("catalog.bin" to catalog, "nmfp.tflite" to byteArrayOf(1))
-                if (flag) files[LyricsLinks.FILE_NAME] = JSONObject().put("version", 1)
+                fun sidecar(url: String) = JSONObject().put("version", 1)
                     .put("catalog_sha256", hash(catalog))
-                    .put("links", JSONObject().put("recording", URL)).toString().toByteArray()
+                    .put("links", JSONObject().put("recording", url)).toString().toByteArray()
+                if (flag) files[RecordingLinks.LYRICS_FILE] = sidecar(lyrics)
+                if (listening) files[RecordingLinks.LISTENING_FILE] = sidecar(LISTEN)
                 val archive = ByteArrayOutputStream().also { output ->
                     ZipOutputStream(output).use { zip ->
                         files.forEach { (name, bytes) ->
@@ -98,38 +102,62 @@ object LyricsValidation {
                     val query = FloatArray(128).apply { this[0] = 1f }
                     val raw = JSONObject(NativeEngine.search(handle, query, 1, 1f, 0f))
                     val candidate = OrchestraPresentation.candidates(raw).single()
-                    return checkNotNull(LyricsLinks.load(bundle).attach(candidate))
+                    return checkNotNull(RecordingLinks.load(bundle).attach(candidate))
                 } finally {
                     NativeEngine.close(handle)
                 }
             }
             install(false)
             val legacy = recognize()
-            check(!legacy.lyricsAvailable && legacy.lyricsUrl == null)
+            check(!legacy.lyricsAvailable && legacy.lyricsUrl == null && legacy.listeningUrl == null)
+            install(false, listening = true)
+            val listeningOnly = recognize()
+            check(!listeningOnly.lyricsAvailable && listeningOnly.listeningUrl == LISTEN)
             install(true)
             val linked = recognize()
-            check(linked.lyricsAvailable && linked.lyricsUrl == URL)
+            check(linked.lyricsAvailable && linked.lyricsUrl == URL && linked.listeningUrl == LISTEN)
+            install(true, lyrics = PDF, listening = false)
+            val document = recognize()
+            check(document.lyricsUrl == PDF && document.listeningUrl == null)
             val activity = test.startActivitySync(Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            val monitor = test.addMonitor(IntentFilter(Intent.ACTION_VIEW).apply {
+            fun monitor(host: String, path: String) = test.addMonitor(IntentFilter(Intent.ACTION_VIEW).apply {
                 addCategory(Intent.CATEGORY_BROWSABLE)
                 addDataScheme("https")
-                addDataAuthority("example.org", null)
-                addDataPath("/lyrics", android.os.PatternMatcher.PATTERN_LITERAL)
+                addDataAuthority(host, null)
+                addDataPath(path, android.os.PatternMatcher.PATTERN_LITERAL)
             }, Instrumentation.ActivityResult(Activity.RESULT_OK, null), true)
+            val original = monitor("example.org", "/lyrics")
+            val translation = monitor("translate.google.com", "/translate")
+            val recording = monitor("artist.bandcamp.com", "/track/recording")
+            val pdf = monitor("example.org", "/lyrics.pdf")
+            val es = "Open original lyrics"
+            val en = "Translate lyrics into English"
+            val listen = "Open recording listening page"
             try {
                 test.runOnMainSync {
+                    fun button(description: String) = findButton(activity.window.decorView, description)
+                    fun click(description: String) = check(checkNotNull(button(description)).performClick())
                     LiveState.publish(RecognitionState(best = legacy))
-                    check(findBook(activity.window.decorView) == null)
+                    check(listOf(es, en, listen).all { button(it) == null })
+                    LiveState.publish(RecognitionState(best = listeningOnly))
+                    check(button(es) == null && button(en) == null && button(listen) != null)
                     LiveState.publish(RecognitionState(best = linked))
-                    check(checkNotNull(findBook(activity.window.decorView)).performClick())
+                    click(es)
+                    click(en)
+                    click(listen)
+                    LiveState.publish(RecognitionState(best = document))
+                    check(button(en) == null && button(listen) == null)
+                    click(es)
                 }
-                check(monitor.hits == 1) { "Lyrics browser intent was not dispatched to the expected URL" }
+                check(listOf(original, translation, recording, pdf).all { it.hits == 1 }) {
+                    "Expected original, translated, Bandcamp and document browser intents"
+                }
             } finally {
-                test.removeMonitor(monitor)
+                listOf(original, translation, recording, pdf).forEach(test::removeMonitor)
                 test.runOnMainSync { activity.finish() }
             }
-            test.finish(0, Bundle().apply { putString("summary", "ZIP, native flag, book visibility, browser dispatch passed") })
+            test.finish(0, Bundle().apply { putString("summary", "ES, EN, PDF and Listen browser dispatch passed") })
         } catch (failure: Throwable) {
             test.finish(1, Bundle().apply { putString("error", failure.stackTraceToString()) })
         }

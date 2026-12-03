@@ -41,7 +41,8 @@ private val resourceSizeLimits = mapOf(
  ConfidenceCalibration.FILE_NAME to 4096L,
  DjPriorTable.FILE_NAME to 4194304L,
  EndingReferenceData.FILE_NAME to EndingReferenceData.MAX_BYTES.toLong(),
- LyricsLinks.FILE_NAME to LyricsLinks.MAX_BYTES.toLong()
+ RecordingLinks.LYRICS_FILE to RecordingLinks.MAX_BYTES.toLong(),
+ RecordingLinks.LISTENING_FILE to RecordingLinks.MAX_BYTES.toLong()
 )
 
 internal fun resourceNamesForInstall(declared: Set<String>): Set<String> {
@@ -191,7 +192,14 @@ class ResourceStore(context:Context,private val transport:ResourceTransport=Http
    }
    requireDownload(seen==m.files.keys, "Incomplete resource ZIP")
    if(m.files.containsKey(EndingReferenceData.FILE_NAME)){try{EndingReferenceData.decode(File(stage,EndingReferenceData.FILE_NAME).readBytes(),m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("Musical ending data is incompatible; update app or retry",e)}}
-   if(m.files.containsKey(LyricsLinks.FILE_NAME)){try{LyricsLinks.decode(File(stage,LyricsLinks.FILE_NAME).readBytes(),m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("Lyrics links are incompatible; update app or retry",e)}}
+   for (name in listOf(RecordingLinks.LYRICS_FILE, RecordingLinks.LISTENING_FILE)) {
+    if (name !in m.files) continue
+    try {
+     RecordingLinks.decode(File(stage,name).readBytes(),m.files.getValue("catalog.bin").sha256)
+    } catch (e:Exception) {
+     throw IOException("Recording links are incompatible; update app or retry",e)
+    }
+   }
    if(m.files.containsKey(DjPriorTable.FILE_NAME)){try{val data=DjPriorTable.decode(File(stage,DjPriorTable.FILE_NAME).readBytes());require(data.catalogHash.joinToString(""){"%02x".format(it)}==m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("DJ data is incompatible; update app or retry",e)}}
    if(m.files.containsKey("orchestra-keywords.json")){try{CatalogKeywords.decode(File(stage,"orchestra-keywords.json").readBytes())}catch(e:Exception){throw IOException("Orchestra display data is incompatible; update app or retry",e)}}
    if(m.files.containsKey(ConfidenceCalibration.FILE_NAME)){try{ConfidenceCalibration.decode(File(stage,ConfidenceCalibration.FILE_NAME).readBytes())}catch(e:Exception){throw IOException("Confidence display data is incompatible; update app or retry",e)}}
