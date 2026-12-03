@@ -8,7 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipFile
 import org.tensorflow.lite.Interpreter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -33,14 +34,19 @@ object ResourceProgress {
 data class BundleSnapshot(val directory:File,val version:String,val archiveHash:String,val formatVersion:Int=1){val catalog get()=File(directory,"catalog.bin");val model get()=File(directory,"nmfp.tflite")}
 data class ResourceFile(val bytes:Long,val sha256:String)
 private val requiredResources = setOf("catalog.bin", "nmfp.tflite")
-private val supportedResources = requiredResources + setOf(
- "orchestra-keywords.json", ConfidenceCalibration.FILE_NAME, DjPriorTable.FILE_NAME,
- EndingReferenceData.FILE_NAME, LyricsLinks.FILE_NAME
+private val resourceSizeLimits = mapOf(
+ "catalog.bin" to 8L * 1024 * 1024 * 1024,
+ "nmfp.tflite" to 512L * 1024 * 1024,
+ "orchestra-keywords.json" to 262144L,
+ ConfidenceCalibration.FILE_NAME to 4096L,
+ DjPriorTable.FILE_NAME to 4194304L,
+ EndingReferenceData.FILE_NAME to EndingReferenceData.MAX_BYTES.toLong(),
+ LyricsLinks.FILE_NAME to LyricsLinks.MAX_BYTES.toLong()
 )
 
 internal fun resourceNamesForInstall(declared: Set<String>): Set<String> {
- require(declared.containsAll(requiredResources) && declared.all { it in supportedResources })
- return declared
+ require(declared.containsAll(requiredResources))
+ return declared.intersect(resourceSizeLimits.keys)
 }
 
 data class ResourceManifest(val version:String,val archiveUrl:String,val archive:ResourceFile,val files:Map<String,ResourceFile>,val json:JSONObject,val formatVersion:Int=1){
@@ -51,13 +57,10 @@ data class ResourceManifest(val version:String,val archiveUrl:String,val archive
     val version=json.getString("bundleVersion");require(version.isNotBlank()&&version.length<=128)
     fun file(j:JSONObject,max:Long):ResourceFile{val size=j.getLong("bytes");val hash=j.getString("sha256").lowercase();require(size in 1..max&&hash.matches(Regex("[0-9a-f]{64}")));return ResourceFile(size,hash)}
     val a=json.getJSONObject("archive");val url=a.getString("url");require(URL(url).protocol=="https"||URL(url).host in setOf("127.0.0.1","localhost"))
-    val f=json.getJSONObject("files");resourceNamesForInstall(f.keys().asSequence().toSet())
-    val files=mutableMapOf("catalog.bin" to file(f.getJSONObject("catalog.bin"),8L*1024*1024*1024),"nmfp.tflite" to file(f.getJSONObject("nmfp.tflite"),512L*1024*1024))
-    if(f.has(EndingReferenceData.FILE_NAME))files[EndingReferenceData.FILE_NAME]=file(f.getJSONObject(EndingReferenceData.FILE_NAME),EndingReferenceData.MAX_BYTES.toLong())
-    if(f.has(LyricsLinks.FILE_NAME))files[LyricsLinks.FILE_NAME]=file(f.getJSONObject(LyricsLinks.FILE_NAME),LyricsLinks.MAX_BYTES.toLong())
-    if(f.has(DjPriorTable.FILE_NAME))files[DjPriorTable.FILE_NAME]=file(f.getJSONObject(DjPriorTable.FILE_NAME),4194304)
-    if(f.has("orchestra-keywords.json"))files["orchestra-keywords.json"]=file(f.getJSONObject("orchestra-keywords.json"),262144)
-    if(f.has(ConfidenceCalibration.FILE_NAME))files[ConfidenceCalibration.FILE_NAME]=file(f.getJSONObject(ConfidenceCalibration.FILE_NAME),4096)
+    val declared=json.getJSONObject("files")
+    val files=resourceNamesForInstall(declared.keys().asSequence().toSet()).associateWith { name ->
+     file(declared.getJSONObject(name), resourceSizeLimits.getValue(name))
+    }
     return ResourceManifest(version,url,file(a,9L*1024*1024*1024),files,json,format)
    }catch(e:AppUpdateRequired){throw e}catch(e:Exception){throw AppUpdateRequired("The resource manifest is incompatible; update the app")}
   }
@@ -145,10 +148,48 @@ class ResourceStore(context:Context,private val transport:ResourceTransport=Http
   progress(ResourceState("verifying","Verifying resources…",0,verificationTotal));if(sha(part){verification(it)}!=m.archive.sha256){part.delete();File(root,"${m.archive.sha256}.ranges.json").delete();throw IOException("Downloaded archive failed verification; retry")}
   val stage=File(root,"staging-${m.archive.sha256}");stage.deleteRecursively();stage.mkdirs()
   try{
-   val seen=mutableSetOf<String>();ZipInputStream(part.inputStream().buffered()).use{zip->while(true){val entry=zip.nextEntry?:break;val expected=m.files[entry.name]?:throw IOException("Unexpected resource ZIP entry");requireDownload(!entry.isDirectory&&seen.add(entry.name),"Duplicate or invalid ZIP entry");val digest=MessageDigest.getInstance("SHA-256");var bytes=0L
-    FileOutputStream(File(stage,entry.name)).use{fileOut->val out=BufferedOutputStream(fileOut,262144);val b=ByteArray(262144);while(true){checkCancelled();val n=zip.read(b);if(n<0)break;bytes+=n;requireDownload(bytes<=expected.bytes,"Resource ZIP expands beyond expected size");digest.update(b,0,n);out.write(b,0,n);rawVerified+=n;verification(m.archive.bytes+rawVerified)};out.flush();fileOut.fd.sync()}
-    requireDownload(bytes==expected.bytes&&digest.digest().joinToString(""){"%02x".format(it)}==expected.sha256,"Resource file failed verification");zip.closeEntry()
-   }};requireDownload(seen==m.files.keys,"Incomplete resource ZIP")
+   val seen=mutableSetOf<String>()
+   ZipFile(part).use { archive ->
+    val entries=archive.entries()
+    val buffer=ByteArray(262144)
+    while (entries.hasMoreElements()) {
+     checkCancelled()
+     val entry=entries.nextElement()
+     val name=entry.name
+     requireDownload(!name.startsWith('/') && '\\' !in name && '\u0000' !in name &&
+      name.removeSuffix("/").split('/').none { it == ".." || it == "." || it.isEmpty() },
+      "Unsafe resource ZIP entry")
+     val expected=m.files[name] ?: continue
+     requireDownload(!entry.isDirectory && seen.add(name), "Duplicate or invalid ZIP entry")
+     requireDownload(entry.size==expected.bytes, "Resource ZIP size differs from manifest")
+     val digest=MessageDigest.getInstance("SHA-256")
+     val crc=CRC32()
+     var bytes=0L
+     archive.getInputStream(entry).use { input ->
+      FileOutputStream(File(stage,name)).use { fileOut ->
+       val out=BufferedOutputStream(fileOut,262144)
+       while (true) {
+        checkCancelled()
+        val count=input.read(buffer)
+        if (count<0) break
+        bytes+=count
+        requireDownload(bytes<=expected.bytes, "Resource ZIP expands beyond expected size")
+        digest.update(buffer,0,count)
+        crc.update(buffer,0,count)
+        out.write(buffer,0,count)
+        rawVerified+=count
+        verification(m.archive.bytes+rawVerified)
+       }
+       out.flush()
+       fileOut.fd.sync()
+      }
+     }
+     requireDownload(bytes==expected.bytes && crc.value==entry.crc &&
+      digest.digest().joinToString("") { "%02x".format(it) }==expected.sha256,
+      "Resource file failed verification")
+    }
+   }
+   requireDownload(seen==m.files.keys, "Incomplete resource ZIP")
    if(m.files.containsKey(EndingReferenceData.FILE_NAME)){try{EndingReferenceData.decode(File(stage,EndingReferenceData.FILE_NAME).readBytes(),m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("Musical ending data is incompatible; update app or retry",e)}}
    if(m.files.containsKey(LyricsLinks.FILE_NAME)){try{LyricsLinks.decode(File(stage,LyricsLinks.FILE_NAME).readBytes(),m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("Lyrics links are incompatible; update app or retry",e)}}
    if(m.files.containsKey(DjPriorTable.FILE_NAME)){try{val data=DjPriorTable.decode(File(stage,DjPriorTable.FILE_NAME).readBytes());require(data.catalogHash.joinToString(""){"%02x".format(it)}==m.files.getValue("catalog.bin").sha256)}catch(e:Exception){throw IOException("DJ data is incompatible; update app or retry",e)}}
