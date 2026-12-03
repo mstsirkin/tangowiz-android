@@ -29,6 +29,13 @@ Engine::Engine(const uint8_t*b,uint64_t bytes):data(b),size(bytes){
   const auto*row=metadataRow(track);for(int field=0;field<6;field++)if(row[field]>=stringsize)throw std::runtime_error("Catalog string bounds");
   if(v2&&row[6])groupMembers.push_back((uint64_t(row[6])<<32)|track);
  }
+ // TWIDX002 optionally stores a lyrics bitmap after the final string section.
+ if(v2&&memcmp(b+216,"TWLYRIC1",8)==0){
+  uint64_t offset;memcpy(&offset,b+224,sizeof(offset));
+  if(offset!=s[8].offset+s[8].size||bytes-offset!=(nrefs+7)/8)
+   throw std::runtime_error("Catalog lyrics bitmap bounds");
+  lyricsAvailable=b+offset;
+ }
  if(v2)std::sort(groupMembers.begin(),groupMembers.end());
 }
 std::string Engine::text(uint32_t at)const {const char*p=strings+at;const void*end=memchr(p,0,stringsize-at);if(!end)throw std::runtime_error("Unterminated string");return std::string(p,(const char*)end-p);}
@@ -142,7 +149,7 @@ std::string Engine::render(const std::map<uint64_t,Ranked>&best,size_t frameCoun
   if(index)out<<',';
   // Exclusive end of the indexed half-second frame slots, matching the replay's
   // boundary convention. This is not a promise about unindexed trailing audio.
-  out<<"{\"id\":"<<quote(text(m[0]))<<",\"title\":"<<quote(text(m[1]))<<",\"orchestra\":"<<quote(orch)<<",\"singer\":"<<quote(text(m[3]))<<",\"year\":"<<quote(text(m[4]))<<",\"score\":"<<h.score<<",\"confidence\":"<<std::clamp(h.score,0.f,1.f)<<",\"referenceSeconds\":"<<(h.start-bounds[h.track])*.5<<",\"referenceEndSeconds\":"<<(bounds[h.track+1]-bounds[h.track])*.5<<",\"speed\":"<<h.speed<<",\"groupId\":"<<quote("acoustic:"+*sourceIds.begin())<<",\"groupSize\":"<<sourceIds.size()<<",\"sourceIds\":[";
+  out<<"{\"id\":"<<quote(text(m[0]))<<",\"title\":"<<quote(text(m[1]))<<",\"lyricsAvailable\":"<<(lyricsAvailable&&(lyricsAvailable[h.track/8]&(1u<<(h.track%8)))?"true":"false")<<",\"orchestra\":"<<quote(orch)<<",\"singer\":"<<quote(text(m[3]))<<",\"year\":"<<quote(text(m[4]))<<",\"score\":"<<h.score<<",\"confidence\":"<<std::clamp(h.score,0.f,1.f)<<",\"referenceSeconds\":"<<(h.start-bounds[h.track])*.5<<",\"referenceEndSeconds\":"<<(bounds[h.track+1]-bounds[h.track])*.5<<",\"speed\":"<<h.speed<<",\"groupId\":"<<quote("acoustic:"+*sourceIds.begin())<<",\"groupSize\":"<<sourceIds.size()<<",\"sourceIds\":[";
   int item=0;for(auto&id:sourceIds){if(item++)out<<',';out<<quote(id);}out<<"],\"metadataAlternatives\":{";
   const char*names[]={"orchestra","title","singer","year"};for(int field=0;field<4;field++){if(field)out<<',';out<<quote(names[field])<<":[";item=0;for(auto&value:alternatives[field]){if(item++)out<<',';out<<quote(value);}out<<']';}
   out<<"},\"sourceMetadata\":[";for(size_t j=0;j<g.metadataTracks.size();j++){if(j)out<<',';const auto track=g.metadataTracks[j];auto*mm=metadataRow(track);std::string orchestra=text(mm[2]);if(orchestra.empty())orchestra=text(mm[5]);out<<"{\"id\":"<<quote(text(mm[0]))<<",\"title\":"<<quote(text(mm[1]))<<",\"orchestra\":"<<quote(orchestra)<<",\"singer\":"<<quote(text(mm[3]))<<",\"year\":"<<quote(text(mm[4]))<<",\"scored\":"<<(best.count(track)?"true":"false")<<",\"score\":";if(best.count(track))out<<best.at(track).score;else out<<"null";out<<'}';}

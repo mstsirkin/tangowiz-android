@@ -2,6 +2,7 @@ package org.tangowiz.app
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
@@ -267,7 +268,18 @@ class MainActivity:Activity(){
  private fun candidate(panel:LinearLayout,c:Candidate?,primary:Boolean){val holder=panel.parent as LinearLayout;panel.removeAllViews();panel.setOnClickListener(null);if(c==null||!ConfidenceVisibility.visible(ConfidenceCalibration.percent(ResourceStore(this).current(),c.rankingScore))){holder.visibility=View.GONE;panel.visibility=View.GONE;bindReaction(holder,"");return};holder.visibility=View.VISIBLE;panel.visibility=View.VISIBLE;bindReaction(holder,c.reactionId)
   panel.setOnClickListener{details(c)}
   val percent=ConfidenceCalibration.percent(ResourceStore(this).current(),c.rankingScore)
-  val row=LinearLayout(this);row.addView(limited(c.display("orchestra").ifEmpty{"?"},if(primary)25f else 18f,2).apply{setTypeface(null,Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f));row.addView(text("${percent}%",if(primary)25f else 18f).apply{setTextColor(Color.rgb((220*(1-percent/100f)).toInt().coerceIn(0,220),170,95));contentDescription="Experimental confidence estimate ${percent} percent"});panel.addView(row);panel.addView(limited(c.display("title"),if(primary)22f else 17f,3));val detail=listOf(c.display("singer"),c.display("year")).filter{it.isNotEmpty()}.joinToString(" · ");if(detail.isNotEmpty())panel.addView(limited(detail,14f,2))
+  val row=LinearLayout(this);row.addView(limited(c.display("orchestra").ifEmpty{"?"},if(primary)25f else 18f,2).apply{setTypeface(null,Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f));row.addView(text("${percent}%",if(primary)25f else 18f).apply{setTextColor(Color.rgb((220*(1-percent/100f)).toInt().coerceIn(0,220),170,95));contentDescription="Experimental confidence estimate ${percent} percent"});panel.addView(row);val titleRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+  titleRow.addView(limited(c.display("title"),if(primary)22f else 17f,3),LinearLayout.LayoutParams(0,-2,1f))
+  c.lyricsUrl?.let{url->
+   val button=icon("📖","Open lyrics"){
+    val view=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+    try{startActivity(view)}catch(_:ActivityNotFoundException){
+     Toast.makeText(this,"No browser available to open lyrics",Toast.LENGTH_SHORT).show()
+    }
+   }
+   titleRow.addView(button,LinearLayout.LayoutParams(dp(60),dp(60)))
+  }
+  panel.addView(titleRow);val detail=listOf(c.display("singer"),c.display("year")).filter{it.isNotEmpty()}.joinToString(" · ");if(detail.isNotEmpty())panel.addView(limited(detail,14f,2))
  }
 
  private fun render(){if(!::store.isInitialized)return;updateReplayWindow();findViewById<Button>(104)?.apply{val available=PhoneWatch.djAvailable();isEnabled=available;isSelected=store.dj&&available;alpha=if(available)1f else .35f;background=box(if(isSelected)Color.rgb(43,100,80) else Color.rgb(43,47,64));contentDescription=if(!available)"DJ unavailable: library has no valid DJ data" else if(isSelected)"DJ on: turn off popularity boost" else "DJ off: turn on popularity boost";tooltipText=contentDescription};findViewById<Button>(102)?.apply{alpha=if(store.microphone=="watch")1f else .45f;background=box(if(store.microphone=="watch")Color.rgb(43,100,80) else Color.rgb(43,47,64));contentDescription=if(store.microphone=="watch")"Switch to phone microphone" else "Use watch microphone"};val s=LiveState.current;findViewById<Button>(103)?.apply{isEnabled=s.listening;alpha=if(s.listening)1f else .45f};candidate(best,s.best,true);candidate(runner,s.second,false);listen.text=if(s.listening)"Ⅱ" else "▶";listen.contentDescription=if(s.listening)"Pause identification" else if(s.resident)"Resume identification" else "Start listening";phase.text=if(s.error.isNotEmpty())s.error else if(s.listening)"${s.phase}  ${s.seconds.toInt()}s" else if(s.resident)"Ⅱ" else "";findViewById<Button>(100).apply{alpha=if(store.audio)1f else .45f;setTextColor(if(store.audio)Color.rgb(255,85,100) else white)};findViewById<Button>(101).apply{alpha=if(store.timing)1f else .45f;background=box(if(store.timing)Color.rgb(43,100,80) else Color.rgb(43,47,64))}

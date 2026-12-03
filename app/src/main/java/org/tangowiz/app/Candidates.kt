@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A native recording group; source IDs and unmodified metadata remain available for diagnostics. */
-data class Candidate(val id:String,val orchestra:String,val title:String,val singer:String="",val year:String="",val score:Double=0.0,val confidence:Int=0,val speed:Double=1.0,val groupId:String=id,val sourceIds:List<String> =listOf(id),val metadataAlternatives:Map<String,List<String>> =emptyMap(),val rawJson:String="",val presentationContributors:List<String> =emptyList(),val djRequested:Boolean=false,val djAvailable:Boolean=false,val djVersion:String="",val djSong:Double=0.0,val djOrchestra:Double=0.0,val djPair:Double=0.0){
+data class Candidate(val id:String,val orchestra:String,val title:String,val singer:String="",val year:String="",val score:Double=0.0,val confidence:Int=0,val speed:Double=1.0,val groupId:String=id,val sourceIds:List<String> =listOf(id),val metadataAlternatives:Map<String,List<String>> =emptyMap(),val rawJson:String="",val presentationContributors:List<String> =emptyList(),val djRequested:Boolean=false,val djAvailable:Boolean=false,val djVersion:String="",val djSong:Double=0.0,val djOrchestra:Double=0.0,val djPair:Double=0.0,val lyricsAvailable:Boolean=false,val lyricsUrl:String?=null){
  val djPercent:Double get()=djSong+djOrchestra+djPair
  val rankingScore:Double get()=if(djRequested&&djAvailable)DjPriorTable.adjusted(score,djPercent) else score
  val aliases: Set<String> get()=(sourceIds+id).filter{it.isNotBlank()}.toSet()
@@ -22,7 +22,7 @@ data class Candidate(val id:String,val orchestra:String,val title:String,val sin
    val ids=j.optJSONArray("sourceIds")?:j.optJSONArray("source_ids");val id=j.optString("id");val sources=if(ids==null)listOf(id) else (0 until ids.length()).map{ids.optString(it)}.filter{it.isNotBlank()}
    val score=j.optDouble("score",0.0);val confidence=if(j.has("confidence_score"))j.optInt("confidence_score") else (j.optDouble("confidence",score)*100).toInt()
    val dj=j.optJSONObject("dj")
-   return Candidate(id,j.optString("orchestra"),j.optString("title"),j.optString("singer"),j.optString("year"),score,confidence.coerceIn(0,100),j.optDouble("speed",1.0),j.optString("groupId",j.optString("group_id",id)).ifBlank{id},sources,options,j.toString(),j.optJSONArray("presentationContributors")?.let{a->(0 until a.length()).mapNotNull{a.optJSONObject(it)?.toString()}}?:emptyList(),dj?.optBoolean("requested")?:false,dj?.optBoolean("available")?:false,dj?.optString("dataVersion")?:"",(dj?.optDouble("songPercent",0.0)?:0.0)/100,(dj?.optDouble("orchestraPercent",0.0)?:0.0)/100,(dj?.optDouble("pairPercent",0.0)?:0.0)/100)
+   return Candidate(id,j.optString("orchestra"),j.optString("title"),j.optString("singer"),j.optString("year"),score,confidence.coerceIn(0,100),j.optDouble("speed",1.0),j.optString("groupId",j.optString("group_id",id)).ifBlank{id},sources,options,j.toString(),j.optJSONArray("presentationContributors")?.let{a->(0 until a.length()).mapNotNull{a.optJSONObject(it)?.toString()}}?:emptyList(),dj?.optBoolean("requested")?:false,dj?.optBoolean("available")?:false,dj?.optString("dataVersion")?:"",(dj?.optDouble("songPercent",0.0)?:0.0)/100,(dj?.optDouble("orchestraPercent",0.0)?:0.0)/100,(dj?.optDouble("pairPercent",0.0)?:0.0)/100,lyricsAvailable=j.optBoolean("lyricsAvailable"))
   }
   /** Strongest challenger for the song-identification score gap. */
   fun distinctRunner(best: Candidate?, candidates: List<Candidate>): Candidate? {

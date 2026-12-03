@@ -34,6 +34,7 @@ class Engine {
 #endif
  const uint8_t* data;uint64_t size;uint64_t nlist,nblocks,ntotal,nrefs;
  const uint8_t* codes;const int64_t* ids;const int64_t* offsets;const float* pq;const float* coarse;const int64_t* bounds;const uint32_t* reverse;const uint32_t* metadata;const char* strings;uint64_t stringsize;
+ const uint8_t* lyricsAvailable=nullptr;
  uint32_t metadataStride=6;
  uint64_t formatVersion=1;
  std::vector<uint64_t> groupMembers;

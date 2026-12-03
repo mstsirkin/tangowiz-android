@@ -193,6 +193,7 @@ class RecognitionService:Service(){
    val vibration=VibrationSignalPolicy()
    val warningEnd=EndingConsensus()
    val endingReferences=EndingReferenceData.load(bundle!!)
+   val lyrics=LyricsLinks.load(bundle!!)
    val adaptive=if(store.adaptiveRecognition)AdaptiveRecognizer(bundle!!,store.adaptiveInterval){row->io.execute{store.append(File(dir,"adaptive.jsonl"),row)}} else null;adaptiveWorker=adaptive
    var fallbackEarliestSample=0L
    val fp=DataOutputStream(BufferedOutputStream(File(dir,"fingerprints.bin").outputStream()));fingerprintLog=fp
@@ -294,7 +295,7 @@ class RecognitionService:Service(){
     val djData=DjPopularity.table(bundle);val djRequested=store.dj
     val boosted=DjPopularity.rank(presentationPool.filter{ConfidenceVisibility.visible(ConfidenceCalibration.percent(bundle,it.score))},djData,djRequested)
     val settled=EarlyAnswerGate.visible(selectedResult?.optInt("frames")?:0,store.earlyAnswerGate)
-    val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=presented.firstOrNull();val second=presented.getOrNull(1)
+    val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=lyrics.attach(presented.firstOrNull());val second=lyrics.attach(presented.getOrNull(1))
     selectedResult=selectedResult?.let{JSONObject(it.toString()).put("dj",JSONObject().put("requested",djRequested).put("available",djData!=null).put("dataVersion",djData?.version?:""))}
     synchronized(stateLock){if(active(token))LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))}
     val acoustic=OrchestraPresentation.candidates(selectedResult).sortedByDescending{it.score}
