@@ -74,7 +74,15 @@ class Store(val context:Context) {
  var audio:Boolean get()=prefs.getBoolean("audio",false); set(v){prefs.edit().putBoolean("audio",v).apply()}
  var timing:Boolean get()=prefs.getBoolean("timing",false); set(v){prefs.edit().putBoolean("timing",v).apply()}
  fun append(file:File,json:JSONObject)=synchronized(SessionFiles.lock){file.appendText(json.toString()+"\n")}
- fun history():List<JSONObject> = synchronized(SessionFiles.lock){if(!history.exists()) emptyList() else java.io.RandomAccessFile(history,"r").use{f->val start=(f.length()-512000).coerceAtLeast(0);f.seek(start);val bytes=ByteArray((f.length()-start).toInt());f.readFully(bytes);bytes.toString(Charsets.UTF_8).lineSequence().mapNotNull{runCatching{JSONObject(it)}.getOrNull()}.toList().takeLast(1000)}}
+ fun history(): List<JSONObject> {
+  val length = synchronized(SessionFiles.lock) { history.length() }
+  if (length == 0L) return emptyList()
+  return RandomAccessFile(history, "r").use { file ->
+   historySnapshot(file, length).bufferedReader().useLines { lines ->
+    lines.mapNotNull { runCatching { JSONObject(it) }.getOrNull() }.toList()
+   }
+  }
+ }
  fun result(c:Candidate,second:Candidate?, seconds:Double,session:String,rawResult:JSONObject?=null,confirmed:Boolean=false){
   if(!ConfidenceVisibility.visible(c.confidence))return
   val row=JSONObject().put("time",Instant.now().toString()).put("session",session).put("audio_seconds",seconds).put("id",c.id).put("sourceIds",JSONArray(c.aliases.sorted())).put("metadataAlternatives",c.alternativesJson()).put("presentationContributors",JSONArray(c.presentationContributors.map{raw->val contributor=JSONObject(raw);JSONObject().put("id",contributor.optString("id")).put("sourceIds",contributor.optJSONArray("sourceIds")?:JSONArray()).put("score",contributor.optDouble("score",0.0)).put("speed",contributor.optDouble("speed",1.0))})).put("orchestra",c.orchestra).put("title",c.title).put("singer",c.singer).put("year",c.year).put("score",c.score).put("ranking_score",c.rankingScore).put("dj",DjPopularity.record(c)).put("confidence_score",c.confidence).put("speed",c.speed).put("state",if(c.confidence>=70) "strong" else "tentative").put("runner_up",second?.id ?: "")
@@ -139,25 +147,27 @@ class Store(val context:Context) {
   }catch(e:Throwable){staging.delete();throw e}
  }
 
- private fun writeExportHistory(
-  src:RandomAccessFile,length:Long,out:OutputStream,reactions:Map<String,*>,onRead:(Int)->Unit
- ){
-  // Export only the bytes included in the file snapshot, even if recognition appends more.
-  val input=object:InputStream(){
-   override fun read():Int {
-    val byte=ByteArray(1)
-    return if(read(byte,0,1)==-1)-1 else byte[0].toInt() and 255
+ private fun historySnapshot(src: RandomAccessFile, length: Long, onRead: (Int) -> Unit = {}): InputStream =
+  object : InputStream() {
+   override fun read(): Int {
+    val byte = ByteArray(1)
+    return if (read(byte, 0, 1) == -1) -1 else byte[0].toInt() and 255
    }
-   override fun read(buffer:ByteArray,offset:Int,count:Int):Int {
-    if(count==0)return 0
-    val remaining=length-src.filePointer
-    if(remaining==0L)return -1
-    val read=src.read(buffer,offset,minOf(count.toLong(),remaining).toInt())
-    if(read<0)throw EOFException("History changed during export")
+   override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+    if (count == 0) return 0
+    val remaining = length - src.filePointer
+    if (remaining == 0L) return -1
+    val read = src.read(buffer, offset, minOf(count.toLong(), remaining).toInt())
+    if (read < 0) throw EOFException("History changed while being read")
     onRead(read)
     return read
    }
   }
+
+ private fun writeExportHistory(
+  src:RandomAccessFile,length:Long,out:OutputStream,reactions:Map<String,*>,onRead:(Int)->Unit
+ ){
+  val input = historySnapshot(src, length, onRead)
   val writer=out.bufferedWriter()
   input.bufferedReader().useLines{lines->
    for(line in lines){

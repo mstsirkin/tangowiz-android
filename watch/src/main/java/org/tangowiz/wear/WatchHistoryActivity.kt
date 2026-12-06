@@ -17,6 +17,7 @@ class WatchHistoryActivity:Activity(){
  private lateinit var body:LinearLayout
  private lateinit var scroll:ScrollView
  private var visible=false
+ private var renderedHistory: org.json.JSONArray? = null
  private val changed:()->Unit={runOnUiThread{if(visible)render()}}
  private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
  override fun onCreate(state:Bundle?){
@@ -60,15 +61,29 @@ class WatchHistoryActivity:Activity(){
    }}
   },LinearLayout.LayoutParams(-1,-2))
  }
+ private fun pageButton(title: String, load: () -> Unit) {
+  body.addView(Button(this).apply {
+   text = title
+   isAllCaps = false
+   setOnClickListener { load() }
+  }, LinearLayout.LayoutParams(-1, -2))
+ }
+
  private fun render(){
-  val position=scroll.scrollY;body.removeAllViews()
   val history=WatchCache.history
+  if (history === renderedHistory) return
+  val page=WatchCache.historyPage
+  val position=if(page==null)scroll.scrollY else 0
+  renderedHistory=history
+  body.removeAllViews()
+  if (!page?.newerOffsets.isNullOrEmpty()) pageButton("Newer songs", WatchLink::newerHistory)
   if(history.length()==0)label("No history yet")
-  for(n in history.length()-1 downTo maxOf(0,history.length()-100)){
+  for(n in history.length()-1 downTo 0){
    val row=history.optJSONObject(n)?:continue
    val time=runCatching{java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.parse(row.optString("time")))}.getOrDefault("")
    label(listOf((time+"  "+row.optString("orchestra")).trim(),row.optString("title"),row.optString("singer"),row.optString("year")).filter{it.isNotBlank()}.joinToString("\n"),details=true)
   }
+  if (page?.nextOffset != null) pageButton("Older songs", WatchLink::olderHistory)
   scroll.post{scroll.scrollTo(0,position)}
  }
 }

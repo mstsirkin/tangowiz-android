@@ -34,6 +34,8 @@ object PhoneWatch {
  @Volatile private var pendingListening:Boolean?=null
  private var lastSent=0L
  private val pushPolicy=WatchPushPolicy()
+ private val historyPages=WatchHistoryPages()
+ private var previousWatchResult: Candidate? = null
  private val urgentState=java.util.concurrent.atomic.AtomicBoolean(false)
  private var lastStatus=""
  fun init(ctx:Context){synchronized(this){if(initialized)return;context=ctx.applicationContext;initialized=true;LiveState.listeners.add{scheduleState()}}}
@@ -45,6 +47,23 @@ object PhoneWatch {
   CatalogKeywords.hint(bundle,c.orchestra.ifBlank{c.display("orchestra")},c.display("orchestra"))?.let{result.put("orchestraKeyword",it.json())}
   return result
  }
+ private fun watchResult(current: Candidate?, bundle: BundleSnapshot?, calibration: ConfidenceCalibration.Parameters): Any {
+  if (current != null) {
+   previousWatchResult = current
+   return candidate(current, bundle, calibration)
+  }
+  val previous = previousWatchResult ?: return JSONObject.NULL
+  fun bracket(label: String): String {
+   val display = if (label.endsWith(" ?")) "? " + label.removeSuffix(" ?") else label
+   return if (display.isBlank()) "" else "[$display]"
+  }
+  // Existing watches read labels from best and require a numeric display confidence.
+  return JSONObject().put("id", previous.id)
+   .put("orchestra", bracket(previous.display("orchestra").take(500)))
+   .put("title", bracket(previous.watchTitle().take(1000)))
+   .put("singer", bracket(previous.display("singer").take(300)))
+   .put("percent", 0)
+ }
  @Synchronized fun state():JSONObject {
   val store=Store(context);val live=LiveState.current;val bundle=ResourceStore(context).current();val calibration=ConfidenceCalibration.parameters(bundle)
   val signature="${pendingListening?:live.listening}|${store.microphone}|${store.audio}|${store.timing}|${store.watchUpdateInterval}|${store.watchImmediatePercent}|${store.dj}|${store.phoneVibration}|${store.watchVibration}|${store.phoneEndVibration}|${store.watchEndVibration}"
@@ -55,7 +74,7 @@ object PhoneWatch {
    .put("phoneEndVibration",store.phoneEndVibration).put("watchEndVibration",store.watchEndVibration)
    .put("djEnabled",store.dj&&djAvailable()).put("djAvailable",djAvailable())
    .put("phase",if(pendingListening==true&&!live.listening)"Starting phone…" else if(live.listening&&store.microphone=="watch"&&!WatchAudioInput.connected)"Waiting for watch audio" else live.phase)
-   .put("ready",engineReady&&live.listening).put("error",live.error).put("best",candidate(live.best,bundle,calibration)).put("second",candidate(live.second,bundle,calibration)).put("updatedAt",System.currentTimeMillis())
+   .put("ready",engineReady&&live.listening).put("error",live.error).put("best",watchResult(live.best,bundle,calibration)).put("second",candidate(live.second,bundle,calibration)).put("updatedAt",System.currentTimeMillis())
  }
  fun vibrationSignal(signal:VibrationSignalPolicy.Signal){
   if(!initialized||!LiveState.current.listening||signal==VibrationSignalPolicy.Signal.NONE)return
@@ -117,7 +136,8 @@ object PhoneWatch {
    try{when(kind){
     "state"->Unit
     "reset"->{check(LiveState.current.listening){"Start identification first"};main.post{if(LiveState.current.listening)context.startService(Intent(context,RecognitionService::class.java).setAction(RecognitionService.RESET))}}
-    "history"->{val rows=Store(context).displayHistory().takeLast(40);val safe=JSONArray();for(row in rows){safe.put(JSONObject().put("time",row.optString("time")).put("orchestra",Candidate.fromJson(row).display("orchestra").take(500)).put("title",Candidate.fromJson(row).watchTitle().take(500)).put("singer",Candidate.fromJson(row).display("singer").take(300)).put("year",Candidate.fromJson(row).display("year")).put("confidence_score",row.optInt("confidence_score")).put("dj",row.optJSONObject("dj")?:JSONObject.NULL))};send(node,WearMessages.HISTORY_PATH,JSONObject().put("rows",safe))}
+    "history"->send(node, WearMessages.HISTORY_PATH,
+     historyPages.page(node, request) { Store(context).displayHistory() })
     "set"->{state();check(request.has("expectedRevision")&&request.getLong("expectedRevision")==revision()){"Settings changed; refresh and try again"};applyValues(request)}
     else->kotlin.error("Unknown watch command")
    }}catch(e:Exception){ok=false;error=e.message?:"Command failed"}
