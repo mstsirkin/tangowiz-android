@@ -43,9 +43,9 @@ object HistoryNavigationValidation {
    val refresh=button(child!!,"Refresh history");check(refresh.text.toString()=="↻")
    check(views(child!!.window.decorView).filterIsInstance<TextView>().none{it.text.toString()=="History"})
    val close=button(child!!,"Close history");val rect=Rect();ui{check(close.getGlobalVisibleRect(rect))}
-   val scroll=views(child!!.window.decorView).filterIsInstance<ScrollView>().first()
+   val scroll=views(child!!.window.decorView).filterIsInstance<ListView>().first()
    check(rect.top>=scroll.bottom){"History Close is not outside the scrolling list at the bottom"}
-   ui{scroll.fullScroll(View.FOCUS_DOWN)};i.waitForIdleSync();ui{check(close.getGlobalVisibleRect(Rect()));check(refresh.getGlobalVisibleRect(Rect()));check(refresh.parent===close.parent)}
+   ui{scroll.setSelection(scroll.count - 1)};i.waitForIdleSync();ui{check(close.getGlobalVisibleRect(Rect()));check(refresh.getGlobalVisibleRect(Rect()));check(refresh.parent===close.parent)}
    closeHistory(child!!,parent!!);report.put("history_button_and_fixed_bottom_close",true).put("refresh_retained",true)
    child=openBySwipe(parent!!)
    ui{views(child!!.window.decorView).filterIsInstance<TextView>().first{it.text.toString().contains("Previous song")}.performClick()};i.waitForIdleSync()

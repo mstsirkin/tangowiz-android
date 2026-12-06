@@ -26,7 +26,7 @@ internal data class WatchHistoryPage(
  val token: String,
  val offset: Int,
  val nextOffset: Int?,
- val newerOffsets: List<Int>
+ val rows: JSONArray
 )
 
 object WatchCache {
@@ -51,11 +51,12 @@ object WatchCache {
  fun singer()=if(DisplayPreferences.showSinger)DisplayNames.singer(fullSinger(),DisplayPreferences.singerFirstName) else ""
  fun song()=state.optJSONObject("best")?.optString("title")?:""
  @Synchronized fun changed(){listeners.forEach{it()};runCatching{TileService.getUpdater(context).requestUpdate(TangoTileService::class.java)};val next="${orchestra()}\n${singer()}\n${song()}\n${stale()}";val now=System.currentTimeMillis();if(next!=faceText||now-faceRequestedAt>=300000){faceText=next;faceRequestedAt=now;runCatching{ComplicationDataSourceUpdateRequester.create(context,ComponentName(context,TangoComplicationService::class.java)).requestUpdateAll()}}}
+ @Synchronized internal fun historySnapshot() = history to historyPage
  fun acceptHistory(value: JSONArray) = acceptHistory(value, null)
  @Synchronized internal fun acceptHistory(value: JSONArray, page: WatchHistoryPage?) {
-  history = value
   historyPage = page
   if (page == null || page.offset == 0) {
+   history = value
    context.getSharedPreferences("watch-cache", 0).edit().putString("history", value.toString()).apply()
   }
   changed()
@@ -67,31 +68,27 @@ object WatchLink {
  fun nearbyNode():Node?=Tasks.await(Wearable.getNodeClient(WatchCache.context).connectedNodes,8,TimeUnit.SECONDS).firstOrNull{it.isNearby}
  fun refresh(done:(Boolean)->Unit={}){send(JSONObject().put("kind","state")){ack->done(ack.optBoolean("ok"))}}
  fun reset(){if(!WatchCache.state.optBoolean("listening"))return;WatchCache.pending="Resetting…";WatchCache.error="";WatchCache.changed();send(JSONObject().put("kind","reset")){ack->WatchCache.pending="";WatchCache.error=if(ack.optBoolean("ok"))"" else ack.optString("error","Reset failed");WatchCache.changed()}}
- private data class HistoryRequest(val query: String, val token: String, val newerOffsets: List<Int>)
- @Volatile private var historyRequest: HistoryRequest? = null
+ private data class HistoryRequest(val query: String, val token: String)
+ private var historyRequest: HistoryRequest? = null
 
- fun history() = requestHistory(0, "", emptyList())
+ fun history() = requestHistory(0, "")
 
- fun olderHistory() {
-  val page = WatchCache.historyPage ?: return
-  val next = page.nextOffset ?: return
-  requestHistory(next, page.token, page.newerOffsets + page.offset)
+ @Synchronized internal fun loadOlder(page: WatchHistoryPage) {
+  if (historyRequest != null || page !== WatchCache.historyPage) return
+  val offset = page.nextOffset ?: return
+  requestHistory(offset, page.token)
  }
 
- fun newerHistory() {
-  val page = WatchCache.historyPage ?: return
-  val offset = page.newerOffsets.lastOrNull() ?: return
-  requestHistory(offset, page.token, page.newerOffsets.dropLast(1))
- }
-
- @Synchronized private fun requestHistory(offset: Int, token: String, newerOffsets: List<Int>) {
-  val request = HistoryRequest(UUID.randomUUID().toString(), token, newerOffsets)
+ @Synchronized private fun requestHistory(offset: Int, token: String) {
+  val request = HistoryRequest(UUID.randomUUID().toString(), token)
   historyRequest = request
+  fun expire() = synchronized(this) {
+   if (historyRequest === request) historyRequest = null
+  }
   send(JSONObject().put("kind", "history").put("historyQuery", request.query)
    .put("historyToken", token).put("historyOffset", offset)) { ack ->
-   if (!ack.optBoolean("ok")) synchronized(this) {
-    if (historyRequest === request) historyRequest = null
-   }
+   if (ack.optBoolean("ok")) executor.schedule({ expire() }, 5, TimeUnit.SECONDS)
+   else expire()
   }
  }
 
@@ -110,9 +107,8 @@ object WatchLink {
   val offset = value.optInt("historyOffset", -1)
   if (token.isEmpty() || offset < 0) return
   val next = value.optInt("historyNextOffset", -1).takeIf { it > offset }
-  val newer = if (token == request.token) request.newerOffsets else emptyList()
   historyRequest = null
-  WatchCache.acceptHistory(rows, WatchHistoryPage(token, offset, next, newer))
+  WatchCache.acceptHistory(rows, WatchHistoryPage(token, offset, next, rows))
  }
  fun set(changes:JSONObject){changes.keys().forEach{key->desired[key]=changes.get(key)};val token=generation.incrementAndGet();outstanding.entries.removeIf{it.value.json.optString("kind")=="set"};WatchCache.pending="Waiting for phone…";WatchCache.error="";WatchCache.changed();refresh{ok->if(token!=generation.get())return@refresh;if(!ok){desired.clear();WatchCache.pending="";WatchCache.changed();return@refresh};val request=JSONObject().also{j->desired.forEach{(key,value)->j.put(key,value)}}.put("kind","set").put("expectedRevision",WatchCache.state.optLong("revision"));send(request){ack->if(token==generation.get()){desired.clear();WatchCache.pending="";WatchCache.error=if(ack.optBoolean("ok"))"" else ack.optString("error","Phone rejected the change");WatchCache.changed()}}}}
  private fun send(json:JSONObject,callback:(JSONObject)->Unit){if(!WatchCache.protocolCompatible&&json.optString("kind")!="state"){callback(JSONObject().put("ok",false).put("error",WatchCache.error));return};json.put("protocol",WearProtocol.VERSION).put("supportedProtocols",JSONArray(listOf(WearProtocol.VERSION))).put("capabilities",JSONArray(listOf(WearProtocol.ORCHESTRA_KEYWORD,WearProtocol.DJ_BOOST)));val id=UUID.randomUUID().toString();json.put("requestId",id);val request=Pending(json,callback);outstanding[id]=request;executor.execute{attempt(id,request)}}

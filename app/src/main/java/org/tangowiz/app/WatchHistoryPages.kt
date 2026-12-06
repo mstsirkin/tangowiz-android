@@ -22,23 +22,27 @@ internal class WatchHistoryPages {
    if (snapshots.size > 8) snapshots.remove(snapshots.keys.first())
   }
   val offset = if (continued == null) 0 else request.optInt("historyOffset").coerceIn(0, snapshot.size)
+  val message = JSONObject().put("rows", JSONArray())
+  if (paged) {
+   message.put("historyQuery", query).put("historyToken", token).put("historyOffset", offset)
+   message.put("historyNextOffset", snapshot.size)
+  }
+  val rowLimit = if (paged) 120 else 40
   val rows = mutableListOf<JSONObject>()
-  var bytes = 0
+  var bytes = message.toString().toByteArray(Charsets.UTF_8).size
   for (index in snapshot.lastIndex - offset downTo 0) {
+   if (rows.size == rowLimit) break
    val row = historyRow(snapshot[index])
+   // Include JSON escaping, multibyte credits, and space for the continuation cursor.
    val size = row.toString().toByteArray(Charsets.UTF_8).size + 1
-   if (rows.size == 40 || bytes + size > 85_000) break
+   if (bytes + size > 85_000) break
    rows.add(row)
    bytes += size
   }
-  return JSONObject().put("rows", JSONArray(rows.asReversed())).apply {
-   if (paged) {
-    put("historyQuery", query)
-    put("historyToken", token)
-    put("historyOffset", offset)
-    if (offset + rows.size < snapshot.size) put("historyNextOffset", offset + rows.size)
-   }
-  }
+  message.put("rows", JSONArray(rows.asReversed()))
+  if (paged && offset + rows.size < snapshot.size) message.put("historyNextOffset", offset + rows.size)
+  else message.remove("historyNextOffset")
+  return message
  }
 
  private fun historyRow(row: JSONObject): JSONObject {

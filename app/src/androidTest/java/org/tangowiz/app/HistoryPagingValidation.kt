@@ -18,6 +18,7 @@ object HistoryPagingValidation {
   val cleanSetting = store.prefs.all["clean_history_enabled"] as? Boolean
   var activity: MainActivity? = null
   var failure: Throwable? = null
+  var largestPacket = 0
   try {
    check(!LiveState.current.listening)
    val count = 1205
@@ -37,6 +38,11 @@ object HistoryPagingValidation {
 
    val pages = WatchHistoryPages()
    val collected = mutableListOf<String>()
+   val shortRows = history.mapIndexed { index, row ->
+    JSONObject(row.toString()).put("title", "Recording $index")
+   }
+   val largePage = pages.page("test-watch", JSONObject().put("historyQuery", "short-credits")) { shortRows }
+   check(largePage.getJSONArray("rows").length() == 120)
    var token = ""
    var offset = 0
    var pageNumber = 0
@@ -44,7 +50,9 @@ object HistoryPagingValidation {
     val request = JSONObject().put("historyQuery", "page-${pageNumber++}")
      .put("historyToken", token).put("historyOffset", offset)
     val response = pages.page("test-watch", request, store::displayHistory)
-    check(response.toString().toByteArray().size <= 90_000)
+    val bytes = response.toString().toByteArray(Charsets.UTF_8).size
+    check(bytes <= 85_000)
+    largestPacket = maxOf(largestPacket, bytes)
     check(response.getInt("historyOffset") == offset)
     val rows = response.getJSONArray("rows")
     for (index in rows.length() - 1 downTo 0) {
@@ -58,6 +66,7 @@ object HistoryPagingValidation {
     offset = response.optInt("historyNextOffset", -1)
    } while (offset >= 0)
    check(collected == (count - 1 downTo 0).map(Int::toString))
+   check(largestPacket > 80_000)
    val legacy = pages.page("old-watch", JSONObject(), store::displayHistory)
    check(!legacy.has("historyToken") && legacy.getJSONArray("rows").length() in 1..40)
 
@@ -87,7 +96,7 @@ object HistoryPagingValidation {
    else store.cleanHistoryEnabled = cleanSetting
    LiveState.historyVersion.incrementAndGet()
    instrumentation.finish(if (failure == null) 0 else 1, Bundle().apply {
-    putString("result", failure?.stackTraceToString() ?: "All 1,206 phone rows and complete snapshot paging verified")
+    putString("result", failure?.stackTraceToString() ?: "All 1,206 phone rows and complete snapshot paging verified. Largest packet: $largestPacket bytes")
    })
   }
  }

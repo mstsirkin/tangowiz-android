@@ -4,10 +4,11 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.TextView
+import android.widget.ListView
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,26 +20,32 @@ object HistoryPagingValidation {
   var failure: Throwable? = null
   val requestField = WatchLink::class.java.getDeclaredField("historyRequest").apply { isAccessible = true }
 
-  fun query(): String {
-   val request = checkNotNull(requestField.get(WatchLink))
+  fun query(): String? {
+   val request = requestField.get(WatchLink) ?: return null
    val field = request.javaClass.getDeclaredField("query").apply { isAccessible = true }
    return field.get(request) as String
+  }
+
+  fun awaitQuery(previous: String? = null): String {
+   val deadline = SystemClock.elapsedRealtime() + 5000
+   while (SystemClock.elapsedRealtime() < deadline) {
+    val next = query()
+    if (next != null && next != previous) return next
+    SystemClock.sleep(30)
+   }
+   error("Scrolling did not request the next History batch")
   }
 
   fun views(root: View): List<View> = listOf(root) + if (root is ViewGroup) {
    (0 until root.childCount).flatMap { views(root.getChildAt(it)) }
   } else emptyList()
 
-  fun labels() = views(checkNotNull(activity).window.decorView).filterIsInstance<TextView>()
-  fun button(title: String) {
-   val view = labels().filterIsInstance<Button>().first { it.text.toString() == title }
-   instrumentation.runOnMainSync { view.performClick() }
-  }
-
-  fun response(label: String, offset: Int, next: Int?, requested: String = query()): JSONObject =
-   JSONObject().put("historyQuery", requested).put("historyToken", "test-history-snapshot")
+  fun response(offset: Int, count: Int, next: Int?, query: String): JSONObject =
+   JSONObject().put("historyQuery", query).put("historyToken", "test-history-snapshot")
     .put("historyOffset", offset).put("historyNextOffset", next)
-    .put("rows", JSONArray().put(JSONObject().put("title", label)))
+    .put("rows", JSONArray().apply {
+     for (index in offset + count - 1 downTo offset) put(JSONObject().put("title", "Song $index"))
+    })
 
   fun accept(value: JSONObject) {
    instrumentation.runOnMainSync { WatchLink.acceptHistoryMessage(value) }
@@ -49,23 +56,34 @@ object HistoryPagingValidation {
    activity = instrumentation.startActivitySync(Intent(context, WatchHistoryActivity::class.java)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
    instrumentation.waitForIdleSync()
-   val latest = response("Latest tango", 0, 40)
-   accept(latest)
-   check(labels().any { it.text.toString() == "Latest tango" })
-   button("Older songs")
-   accept(latest)
-   check(labels().any { it.text.toString() == "Latest tango" }) { "A delayed page replaced the current page" }
-   accept(response("Oldest tango", 40, null))
-   check(labels().any { it.text.toString() == "Oldest tango" })
-   check(labels().none { it.text.toString() == "Older songs" })
-   button("Newer songs")
-   accept(response("Latest tango", 0, 40))
-   check(labels().any { it.text.toString() == "Latest tango" })
-   check(labels().none { it.text.toString() == "Newer songs" })
+   val views = views(activity.window.decorView)
+   val list = views.filterIsInstance<ListView>().single()
+   check(views.filterIsInstance<Button>().map { it.contentDescription.toString() } ==
+    listOf("Refresh history", "Close history"))
+   fun title(index: Int) = (list.getItemAtPosition(index) as JSONObject).getString("title")
+   val firstQuery = awaitQuery()
+   val first = response(0, 120, 120, firstQuery)
+   accept(first)
+   check(list.count == 120 && title(0) == "Song 0" && title(119) == "Song 119")
+   instrumentation.runOnMainSync { list.setSelection(113) }
+   instrumentation.waitForIdleSync()
+   val secondQuery = awaitQuery(firstQuery)
+   accept(first)
+   check(list.count == 120) { "A delayed reply changed the list" }
+   accept(response(120, 120, 240, secondQuery))
+   check(list.count == 240 && title(0) == "Song 0" && title(239) == "Song 239")
+   check(list.firstVisiblePosition >= 110) { "Appending a batch reset the scroll position" }
+   instrumentation.runOnMainSync { list.setSelection(235) }
+   instrumentation.waitForIdleSync()
+   val lastQuery = awaitQuery(secondQuery)
+   accept(response(240, 3, null, lastQuery))
+   check(list.count == 243 && title(242) == "Song 242" && query() == null)
+   instrumentation.runOnMainSync { list.setSelection(0) }
+   instrumentation.waitForIdleSync()
+   check(list.firstVisiblePosition == 0 && title(0) == "Song 0")
    WatchLink.history()
    accept(JSONObject().put("rows", JSONArray().put(JSONObject().put("title", "Legacy tango"))))
-   check(labels().any { it.text.toString() == "Legacy tango" })
-   check(labels().none { it.text.toString() == "Older songs" })
+   check(list.count == 1 && title(0) == "Legacy tango")
   } catch (error: Throwable) {
    failure = error
   } finally {
@@ -74,7 +92,7 @@ object HistoryPagingValidation {
     WatchCache.acceptHistory(original)
    }
    instrumentation.finish(if (failure == null) 0 else 1, Bundle().apply {
-    putString("result", failure?.stackTraceToString() ?: "Watch older, newer and legacy History verified")
+    putString("result", failure?.stackTraceToString() ?: "Continuous scrolling retained all 243 songs across three batches")
    })
   }
  }
