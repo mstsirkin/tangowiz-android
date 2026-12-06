@@ -33,7 +33,8 @@ object HistoryPagingValidation {
    }
    store.cleanHistoryEnabled = true
    val history = store.displayHistory()
-   check(store.history.length() > 512_000 && history.size == count)
+   check(store.history.length() > 512_000)
+   check(history.size == count) { "Phone returned ${history.size} of $count saved History entries" }
    check(history.first().getString("id") == "recording-0")
 
    val pages = WatchHistoryPages()

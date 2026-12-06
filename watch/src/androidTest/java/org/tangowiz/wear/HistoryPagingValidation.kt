@@ -9,10 +9,51 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 
 object HistoryPagingValidation {
+ // Uses the same cached response and UI contract on the published and candidate APKs.
+ fun retainedRows(instrumentation: Instrumentation) {
+  val context = instrumentation.targetContext
+  val original = WatchCache.history
+  var activity: Activity? = null
+  var failure: Throwable? = null
+  fun views(root: View): List<View> = listOf(root) + if (root is ViewGroup) {
+   (0 until root.childCount).flatMap { views(root.getChildAt(it)) }
+  } else emptyList()
+  try {
+   instrumentation.runOnMainSync {
+    WatchCache.acceptHistory(JSONArray().apply {
+     repeat(120) { put(JSONObject().put("title", "Retained song $it")) }
+    })
+   }
+   activity = instrumentation.startActivitySync(Intent(context, WatchHistoryActivity::class.java)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+   instrumentation.waitForIdleSync()
+   val screen = views(activity.window.decorView)
+   val titles = screen.filterIsInstance<ListView>().singleOrNull()?.let { list ->
+    (0 until list.count).map { (list.getItemAtPosition(it) as JSONObject).getString("title") }
+   } ?: views(screen.filterIsInstance<ScrollView>().single()).filterIsInstance<TextView>()
+    .map { it.text.toString() }.filter { it.startsWith("Retained song ") }
+   check(titles.size == 120 && titles.first() == "Retained song 119" && titles.last() == "Retained song 0") {
+    "Watch rendered ${titles.size} of 120 supplied History entries"
+   }
+  } catch (error: Throwable) {
+   failure = error
+  } finally {
+   instrumentation.runOnMainSync {
+    activity?.finish()
+    WatchCache.acceptHistory(original)
+   }
+   instrumentation.finish(if (failure == null) 0 else 1, Bundle().apply {
+    putString("result", failure?.stackTraceToString() ?: "Watch retained all 120 supplied History entries")
+   })
+  }
+ }
+
  fun run(instrumentation: Instrumentation) {
   val context = instrumentation.targetContext
   val original = WatchCache.history
