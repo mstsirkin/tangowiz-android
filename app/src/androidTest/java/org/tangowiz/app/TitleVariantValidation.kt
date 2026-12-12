@@ -17,8 +17,8 @@ object TitleVariantValidation {
                 metadataAlternatives = mapOf("title" to listOf("Y… siempre igual?")))
             val variant = Candidate("variant", "Second orchestra", "Y… siempre igual?", score = .85)
             val rival = Candidate("rival", "Aníbal Troilo", "Garras", "Alberto Marino", score = .8,
-                metadataAlternatives = mapOf("title" to listOf("Pa que seguir"),
-                    "singer" to listOf("Francisco Fiorentino")))
+                metadataAlternatives = mapOf("title" to listOf("Garras", "Pa que seguir"),
+                    "singer" to listOf("Alberto Marino", "Francisco Fiorentino")))
             val ranked = listOf(leader, variant, rival)
             check(Candidate.distinctRunner(leader, ranked) == rival) { "Punctuation variant still competes for confidence" }
             val rows = OrchestraPresentation.merge(ranked)
@@ -34,7 +34,11 @@ object TitleVariantValidation {
             instrumentation.waitForIdleSync()
             fun card(name: String): List<String> = texts(
                 MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(screen) as View)
-            check(card("best").contains("Y siempre igual")) { "Best card retained duplicate title labels" }
+            val best = card("best")
+            check(best.any { it == "Y siempre igual" || it == "Y… siempre igual?" } &&
+                best.none { it.contains("Y siempre igual") && it.contains("Y… siempre igual?") }) {
+                "Best card retained duplicate title labels"
+            }
             val runner = card("runner")
             check(runner.any { it.contains("Garras / Pa que seguir") }) { "Distinct titles missing from runner card" }
             check(runner.any { it.contains("Alberto Marino / Francisco Fiorentino") }) { "Distinct singers missing from runner card" }
