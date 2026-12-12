@@ -123,7 +123,7 @@ object OrchestraPresentation{
    val key=MetadataLabels.orchestraKey(candidate)
    // A second card should offer a different work. Retain the other orchestra's
    // candidates for different songs, and the lead orchestra's label evidence.
-   if(candidate!==leader && (key==null || key!=leadingOrchestra) &&
+   if(candidate!==leader && key!=null && leadingOrchestra!=null && key!=leadingOrchestra &&
       leadingWork!=null && leadingWork==MetadataLabels.unambiguousTitleKey(candidate))continue
    if(key==null){rows.add(mutableListOf(candidate));continue}
    val row=byOrchestra[key]

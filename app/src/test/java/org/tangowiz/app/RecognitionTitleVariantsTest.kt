@@ -102,6 +102,18 @@ class RecognitionTitleVariantsTest {
         assertEquals(listOf(a, b), OrchestraPresentation.merge(listOf(a, b)))
     }
 
+    @Test fun sameWorkRowsKeepUnknownOrConflictingOrchestraCredits() {
+        val leader = Candidate("winner", "First orchestra", "Same title", score = .9)
+        val unknown = Candidate("unknown", "", leader.title, score = .85)
+        val conflicting = Candidate("conflicting", "Second orchestra", leader.title, score = .8,
+            metadataAlternatives = mapOf("orchestra" to listOf("Third orchestra")))
+
+        assertEquals(listOf(leader, unknown, conflicting),
+            OrchestraPresentation.merge(listOf(leader, unknown, conflicting)))
+        assertEquals(listOf(unknown.copy(score = .95), leader),
+            OrchestraPresentation.merge(listOf(unknown.copy(score = .95), leader)))
+    }
+
     @Test fun orthographicNormalizationKeepsMeaningfulConsonantsAndNumbers() {
         for ((title, other) in listOf("Caro" to "Carro", "Cayo" to "Callo", "Tema 1.2" to "Tema 12",
             "Tema 1/2" to "Tema 12", "Por las calles de la vida" to "Por las calles de mi vida")) {
