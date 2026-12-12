@@ -44,4 +44,71 @@ class RecognitionTitleVariantsTest {
         assertEquals(blank, Candidate.distinctRunner(best, listOf(best, blank)))
         assertEquals(ambiguous, Candidate.distinctRunner(best, listOf(best, ambiguous)))
     }
+
+    @Test fun punctuationVariantsDoNotCompeteForConfirmation() {
+        val best = Candidate("a", "Aníbal Troilo", "Milongueando en el ’40", score = .85)
+        val copies = listOf(
+            Candidate("b", "Aníbal Troilo", "Milongueando en el 40", score = .82),
+            Candidate("c", "Aníbal Troilo", "Milongueando en el '40", score = .81),
+            Candidate("d", "Aníbal Troilo", "Milongueando en el 40 –", score = .80)
+        )
+        val differentWork = Candidate("e", "Aníbal Troilo", "Milongueando en el 41", score = .70)
+
+        assertEquals(differentWork, Candidate.distinctRunner(best, listOf(best) + copies + differentWork))
+        assertEquals("Milongueando en el ’40", best.display("title"))
+        assertEquals(false, best.sameRecording(copies.first()))
+    }
+
+    @Test fun keepsPunctuationSeparatingNumbersInWorkTitles() {
+        val best = Candidate("a", "Orquesta", "Tema 1,2", score = .85)
+        val differentWork = Candidate("b", "Orquesta", "Tema 12", score = .82)
+        assertEquals(differentWork, Candidate.distinctRunner(best, listOf(best, differentWork)))
+    }
+
+    @Test fun formattingAndSpellingVariantsShareWorkKeysAndDisplayLabels() {
+        val pairs = listOf(
+            "Y siempre igual" to "Y… siempre igual",
+            "Pa que seguir" to "Pa' que seguir",
+            "Pipermint" to "Pippermint",
+            "Flor de Monserrat" to "Flor de Montserrat",
+            "Bella note" to "Bella notte"
+        )
+        for ((title, variant) in pairs) {
+            val best = Candidate("best", "First orchestra", title, score = .9)
+            val sameWork = Candidate("variant", "Second orchestra", variant, score = .85)
+            val rival = Candidate("rival", "Third orchestra", "Otro tango", score = .8)
+            val candidates = listOf(best, sameWork, rival)
+            val withLabels = best.copy(metadataAlternatives = mapOf("title" to listOf(title, variant)))
+
+            assertEquals("One label for $title", 1, MetadataLabels.displayTitles(withLabels).size)
+            assertEquals("Distinct challenger for $title", rival, Candidate.distinctRunner(best, candidates))
+            assertEquals("One live row for $title", listOf(best, rival), OrchestraPresentation.merge(candidates))
+            assertEquals(listOf(title, variant), withLabels.labels("title"))
+            assertEquals(false, best.sameRecording(sameWork))
+        }
+    }
+
+    @Test fun sameWorkRowsDoNotDisplaceTheNextDistinctResult() {
+        val winner = Candidate("winner", "Osvaldo Pugliese", "A Evaristo Carriego", score = .9)
+        val sameWork = Candidate("other", "Color Tango", winner.title, score = .85)
+        val rival = Candidate("rival", "Color Tango", "Otro tango", score = .8)
+        assertEquals(listOf(winner, rival), OrchestraPresentation.merge(listOf(winner, sameWork, rival)))
+    }
+
+    @Test fun identicalPlaceholderTitlesRemainIndependent() {
+        val a = Candidate("a", "First orchestra", "Track 2", score = .9)
+        val b = Candidate("b", "Second orchestra", "Track 2", score = .8)
+        assertEquals(b, Candidate.distinctRunner(a, listOf(a, b)))
+        assertEquals(listOf(a, b), OrchestraPresentation.merge(listOf(a, b)))
+    }
+
+    @Test fun orthographicNormalizationKeepsMeaningfulConsonantsAndNumbers() {
+        for ((title, other) in listOf("Caro" to "Carro", "Cayo" to "Callo", "Tema 1.2" to "Tema 12",
+            "Tema 1/2" to "Tema 12", "Por las calles de la vida" to "Por las calles de mi vida")) {
+            val a = Candidate("a", "First orchestra", title, score = .9)
+            val b = Candidate("b", "Second orchestra", other, score = .8)
+            assertEquals(b, Candidate.distinctRunner(a, listOf(a, b)))
+            assertEquals(listOf(a, b), OrchestraPresentation.merge(listOf(a, b)))
+        }
+    }
 }

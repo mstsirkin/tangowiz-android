@@ -22,4 +22,11 @@ public final class DisplayTitleKeyTest {
         assertNotEquals(DisplayLabelKey.normalizeTitle("Pasional (1951)"),
                         DisplayLabelKey.normalizeTitle("Pasional (1952)"));
     }
+
+    @Test public void ignoresFormattingPunctuationBeforeApplyingWorkTitleRules() {
+        assertEquals(DisplayLabelKey.normalizeWorkTitle("Amanecer"),
+                     DisplayLabelKey.normalizeWorkTitle("«El amanecer»"));
+        assertEquals(DisplayLabelKey.normalizeWorkTitle("Después de Carnaval"),
+                     DisplayLabelKey.normalizeWorkTitle("Después del-Carnaval"));
+    }
 }

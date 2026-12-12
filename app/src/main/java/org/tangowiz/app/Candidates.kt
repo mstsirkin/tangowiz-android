@@ -64,7 +64,10 @@ object MetadataLabels{
  }
  fun unambiguousTitleKey(candidate: Candidate): String? =
   resolve(candidate, "title").map(DisplayLabelKey::normalizeWorkTitle)
-   .distinct().singleOrNull()?.takeIf { it.isNotEmpty() }
+   .distinct().singleOrNull()?.takeIf {
+    it.isNotEmpty() && !it.all(Char::isDigit) && !genericTitle.matches(it)
+   }
+ private val genericTitle=Regex("""(?:unknown|untitled|desconocid[ao]|sinidentificar|sintitulo|(?:track|pista|дорожка)\d+)""")
  fun displayTitles(candidate:Candidate):List<String>{
   val titles=resolve(candidate,"title").map { title ->
    val note=trailingTitleNote.matchEntire(title)
@@ -113,7 +116,19 @@ object OrchestraPresentation{
  fun merge(candidates:List<Candidate>):List<Candidate>{
   val rows=mutableListOf<MutableList<Candidate>>();val byOrchestra=linkedMapOf<String,MutableList<Candidate>>()
   val recordings=mutableListOf<Candidate>();for(candidate in candidates.sortedByDescending{it.rankingScore})if(recordings.none{it.sameRecording(candidate)})recordings.add(candidate)
-  for(candidate in recordings){val key=MetadataLabels.orchestraKey(candidate);if(key==null){rows.add(mutableListOf(candidate));continue};val row=byOrchestra[key];if(row==null){val added=mutableListOf(candidate);byOrchestra[key]=added;rows.add(added)}else row.add(candidate)}
+  val leader=recordings.firstOrNull() ?: return emptyList()
+  val leadingWork=MetadataLabels.unambiguousTitleKey(leader)
+  val leadingOrchestra=MetadataLabels.orchestraKey(leader)
+  for(candidate in recordings){
+   val key=MetadataLabels.orchestraKey(candidate)
+   // A second card should offer a different work. Retain the other orchestra's
+   // candidates for different songs, and the lead orchestra's label evidence.
+   if(candidate!==leader && (key==null || key!=leadingOrchestra) &&
+      leadingWork!=null && leadingWork==MetadataLabels.unambiguousTitleKey(candidate))continue
+   if(key==null){rows.add(mutableListOf(candidate));continue}
+   val row=byOrchestra[key]
+   if(row==null){val added=mutableListOf(candidate);byOrchestra[key]=added;rows.add(added)}else row.add(candidate)
+  }
   return rows.map{members->val winner=members.first();if(members.size==1)winner else{
    val alternatives=MetadataLabels.fields.associateWith{field->members.flatMap{it.labels(field)}.distinct()}
    val provenance=members.flatMap{c->if(c.presentationContributors.isNotEmpty())c.presentationContributors else listOf(JSONObject().put("id",c.id).put("sourceIds",JSONArray(c.sourceIds)).put("metadataAlternatives",c.alternativesJson()).put("orchestra",c.orchestra).put("title",c.title).put("singer",c.singer).put("year",c.year).put("score",c.score).put("speed",c.speed).toString())}.distinct()
