@@ -14,7 +14,8 @@ object ResidentValidation {
   val activity=instrumentation.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
   Store(ctx).audio=true;Store(ctx).timing=true
   fun events()=if(log.exists())log.readLines().drop(before).map{JSONObject(it)} else emptyList()
-  fun await(name:String,count:Int=1){val deadline=SystemClock.elapsedRealtime()+90000;while(events().count{it.optString("event")==name}<count){check(SystemClock.elapsedRealtime()<deadline){"Timed out: $name"};SystemClock.sleep(100)}}
+  fun count(name:String)=events().count{it.optString("event")==name}
+  fun await(name:String,expected:Int=1){val deadline=SystemClock.elapsedRealtime()+90000;while(count(name)<expected){check(SystemClock.elapsedRealtime()<deadline){"Timed out: $name ($expected)"};SystemClock.sleep(100)}}
   val notifications=ctx.getSystemService(NotificationManager::class.java)
   fun notification()=notifications.activeNotifications.singleOrNull{it.id==1}?.notification
   fun action(listening:Boolean){
@@ -73,13 +74,33 @@ object ResidentValidation {
   check(events().count{it.optString("event")=="model_loaded"}==1);check(events().count{it.optString("event")=="index_loaded"}==1)
   // Quickly queue Resume/Pause/Resume, proving old sessions drain before new ownership.
   action(false);ctx.startService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.PAUSE));ctx.startForegroundService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.RESUME));SystemClock.sleep(3000)
-  ctx.startService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.PAUSE));await("pause_complete",4)
+  val lastPause=count("pause_complete")
+  ctx.startService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.PAUSE));await("pause_complete",lastPause+1)
   check(events().none{it.optString("event")=="session_error"});check(Store(ctx).root.walkTopDown().count{it.extension=="wav"&&it.length()>44}>=2){"Resume did not capture a second session"}
   val oldBundle=ResourceStore(ctx).current()!!;val newDir=File(oldBundle.directory.parentFile,"bundle-${oldBundle.archiveHash}-${java.util.UUID.randomUUID()}").apply{mkdirs()}
   for(name in listOf("catalog.bin","nmfp.tflite")){try{java.nio.file.Files.createLink(File(newDir,name).toPath(),File(oldBundle.directory,name).toPath())}catch(e:java.nio.file.AccessDeniedException){File(oldBundle.directory,name).copyTo(File(newDir,name))}}
   File(oldBundle.directory,"verified.json").copyTo(File(newDir,"verified.json"));val active=File(oldBundle.directory.parentFile,"active.json");val pointer=JSONObject(active.readText()).put("directory",newDir.name)
+  val capturesBeforeReload=count("capture_started")
+  val explicitStarts=count("resume_requested")+1
+  val explicitStops=count("pause_requested")
+  action(false);await("capture_started",capturesBeforeReload+1)
+  await("resume_requested",explicitStarts)
+  val receivingNotification=checkNotNull(notification()).deleteIntent
   val atomic=android.util.AtomicFile(active);val out=atomic.startWrite();out.write(pointer.toString().toByteArray());out.fd.sync();atomic.finishWrite(out)
-  ctx.startService(Intent(ctx,RecognitionService::class.java).setAction("RELOAD"));await("resources_released");check(!LiveState.current.listening);action(false);await("model_loaded",2);await("index_loaded",2);SystemClock.sleep(2200);action(true);SystemClock.sleep(1500)
+  ctx.startService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.RELOAD))
+  await("resources_released");await("capture_started",capturesBeforeReload+2);await("index_loaded",2)
+  val readyDeadline=SystemClock.elapsedRealtime()+10000
+  while(PhoneWatch.activeBundle?.directory!=newDir&&SystemClock.elapsedRealtime()<readyDeadline)SystemClock.sleep(100)
+  check(PhoneWatch.activeBundle?.directory==newDir){"Recognition did not load the new active bundle"}
+  check(LiveState.current.listening&&notification()?.deleteIntent==receivingNotification)
+  check(count("resume_requested")==explicitStarts&&count("pause_requested")==explicitStops)
+  val pauseAfterRestart=count("pause_complete")+1
+  action(true);await("pause_complete",pauseAfterRestart)
+  val capturesWhilePaused=count("capture_started")
+  ctx.startService(Intent(ctx,RecognitionService::class.java).setAction(RecognitionService.RELOAD))
+  await("resources_released",2)
+  check(!LiveState.current.listening&&count("capture_started")==capturesWhilePaused)
+  check(events().none{it.optString("event")=="session_error"})
   dismiss()
   check(!LiveState.current.listening&&!activity.isFinishing)
   instrumentation.runOnMainSync{
@@ -89,7 +110,7 @@ object ResidentValidation {
   await("engine_closed");SystemClock.sleep(1200)
   check(ctx.getSystemService(NotificationManager::class.java).activeNotifications.none{it.id==1})
   check(LiveState.current.exited);check(activity.isFinishing||activity.isDestroyed)
-  report.put("status","passed").put("icon_only_notification_toggle",true).put("dismissal_stops_and_hides_notification",true).put("app_start_reposts_notification",true).put("stale_dismissal_ignored",true).put("paused_notification_can_be_dismissed",true).put("pause_no_file_growth",true).put("model_index_once_across_ordinary_pauses",true).put("safe_resource_generation_reload",true).put("model_loads",events().count{it.optString("event")=="model_loaded"}).put("index_loads",events().count{it.optString("event")=="index_loaded"}).put("rapid_action_race",true).put("background_exit_finishes_activity",true).put("events",JSONArray(events()))
+  report.put("status","passed").put("icon_only_notification_toggle",true).put("dismissal_stops_and_hides_notification",true).put("app_start_reposts_notification",true).put("stale_dismissal_ignored",true).put("paused_notification_can_be_dismissed",true).put("pause_no_file_growth",true).put("model_index_once_across_ordinary_pauses",true).put("safe_resource_generation_reload",true).put("capture_resumed_after_catalog_reload",true).put("paused_reload_did_not_start_capture",true).put("model_loads",count("model_loaded")).put("index_loads",count("index_loaded")).put("rapid_action_race",true).put("background_exit_finishes_activity",true).put("events",JSONArray(events()))
   File(ctx.filesDir,"resident-validation.json").writeText(report.toString(2));instrumentation.finish(0,Bundle().apply{putString("report",report.toString())})
  }catch(e:Throwable){report.put("status","failed").put("error",e.stackTraceToString());File(instrumentation.targetContext.filesDir,"resident-validation.json").writeText(report.toString(2));instrumentation.finish(1,Bundle().apply{putString("error",e.stackTraceToString())})}}
 }

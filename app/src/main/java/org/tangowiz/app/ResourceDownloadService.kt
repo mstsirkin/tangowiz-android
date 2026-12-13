@@ -48,7 +48,7 @@ class ResourceDownloadService:Service(){
      "ACCEPT"->store.acceptOffer()
      else->store.check(intent?.getBooleanExtra("download",true)?:true)
     }
-    if(activated&&LiveState.current.resident)startService(Intent(this,RecognitionService::class.java).setAction("RELOAD"))
+    if(activated&&LiveState.current.resident)startService(Intent(this,RecognitionService::class.java).setAction(RecognitionService.RELOAD))
     if(activated)store.cleanupUnused()
    }catch(e:AppUpdateRequired){terminal=ResourceState("update_app",e.message?:"Update the app")}
    catch(e:Exception){terminal=ResourceState("retry",e.message?:"Download interrupted; resume to retry")}

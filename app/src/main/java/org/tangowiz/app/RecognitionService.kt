@@ -24,6 +24,7 @@ class RecognitionService:Service(){
   const val RESUME="RESUME"
   const val RESTART="RESTART"
   const val RESET="RESET"
+  const val RELOAD="RELOAD"
   const val PAUSE="PAUSE"
   const val EXIT="EXIT"
   const val EXIT_ACTIVITY="org.tangowiz.app.EXIT_ACTIVITY"
@@ -33,9 +34,7 @@ class RecognitionService:Service(){
   private const val NOTIFICATION_ID=1
  }
  private val stateLock=Object()
- @Volatile private var desired=false
- @Volatile private var exiting=false
- @Volatile private var generation=0L
+ private val runState=RecognitionRunState()
  @Volatile private var recorder:AudioRecord?=null
  @Volatile private var captureThread:Thread?=null
  private var owner:Thread?=null
@@ -46,7 +45,6 @@ class RecognitionService:Service(){
  private lateinit var store:Store
  private var model:Interpreter?=null
  private var bundle:BundleSnapshot?=null
- @Volatile private var reloadPending=false
  private var native=0L
  private var modelLoads=0
  private var indexLoads=0
@@ -56,7 +54,7 @@ class RecognitionService:Service(){
  private var destroyed=false
  override fun onBind(intent:Intent?)=null
  override fun onCreate(){super.onCreate();store=Store(this);PhoneWatch.init(this);getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("recognition","Recognition",NotificationManager.IMPORTANCE_LOW))}
- private fun event(name:String,extra:JSONObject=JSONObject()){store.append(File(store.root,"lifecycle.jsonl"),extra.put("event",name).put("time",Instant.now().toString()).put("generation",generation).put("model_loads",modelLoads).put("index_loads",indexLoads))}
+ private fun event(name:String,extra:JSONObject=JSONObject()){store.append(File(store.root,"lifecycle.jsonl"),extra.put("event",name).put("time",Instant.now().toString()).put("generation",runState.generation).put("model_loads",modelLoads).put("index_loads",indexLoads))}
  private fun notification(token:Uri,listening:Boolean):Notification {
   val command=Intent(this,RecognitionService::class.java).setAction(if(listening)PAUSE else RESUME)
   val toggle=if(listening)PendingIntent.getService(this,1,command,PendingIntent.FLAG_IMMUTABLE)
@@ -100,18 +98,28 @@ class RecognitionService:Service(){
   getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
  }
  private fun refreshNotification(){
-  main.post{if(!desired&&!exiting)showPausedNotification()}
+  main.post{if(!runState.isListening&&!runState.isExiting)showPausedNotification()}
  }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
-  if(exiting)return START_NOT_STICKY
+  if(runState.isExiting)return START_NOT_STICKY
   when(intent?.action){
    EXIT->{requestExit();return START_NOT_STICKY}
-   "RELOAD"->{PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false;synchronized(stateLock){desired=false;generation++;reloadPending=true;stateLock.notifyAll()};stopCapture();releaseWake();LiveState.publish(RecognitionState(resident=true,phase="Ⅱ"));event("resource_reload_requested")}
+   RELOAD->synchronized(stateLock){
+    runState.requestReload()
+    resetLookback=null;recentAudio=null
+    stopCapture();releaseWake()
+    WatchAudioInput.discardBuffered()
+    PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false
+    val listening=runState.isListening
+    LiveState.publish(RecognitionState(listening=listening,resident=true,phase=if(listening)"…" else "Ⅱ"))
+    event("resource_reload_requested",JSONObject().put("listening_requested",listening))
+    stateLock.notifyAll()
+   }
    RESET->{
     synchronized(stateLock){
-     if(!desired||exiting)return START_NOT_STICKY
+     if(!runState.isListening||runState.isExiting)return START_NOT_STICKY
      resetLookback=recentAudio?.snapshot()?:ShortArray(0)
-     generation++;stopCapture();stateLock.notifyAll()
+     runState.invalidateCapture();stopCapture();stateLock.notifyAll()
      WatchAudioInput.discardBuffered()
      LiveState.publish(RecognitionState(listening=true,resident=true,phase="…"))
      event("manual_reset_requested",JSONObject().put("retained_samples",resetLookback!!.size))
@@ -119,9 +127,9 @@ class RecognitionService:Service(){
     PhoneWatch.changed()
    }
    RESTART->{
-    if(intent.getBooleanExtra("automatic_input_restart",false)&&!desired)return START_NOT_STICKY
+    if(intent.getBooleanExtra("automatic_input_restart",false)&&!runState.isListening)return START_NOT_STICKY
     startRecognitionForeground()
-    synchronized(stateLock){desired=true;generation++;stateLock.notifyAll()};stopCapture()
+    synchronized(stateLock){runState.restart();stateLock.notifyAll()};stopCapture()
     LiveState.publish(RecognitionState(listening=true,resident=true,phase="…",error=intent.getStringExtra("input_error")?:""));event("input_restart_requested")
    }
    PAUSE,"STOP",DISMISS_NOTIFICATION->{
@@ -130,35 +138,35 @@ class RecognitionService:Service(){
      if(owner==null)stopSelfResult(startId)
      return START_NOT_STICKY
     }
-    synchronized(stateLock){desired=false;generation++;resetLookback=null;recentAudio=null;stateLock.notifyAll()}
+    synchronized(stateLock){runState.pause();resetLookback=null;recentAudio=null;stateLock.notifyAll()}
     stopCapture();WatchAudioInput.close();releaseWake()
     LiveState.publish(RecognitionState(resident=true,phase="Ⅱ"));PhoneWatch.stopRemoteCapture();event("pause_requested")
     if(dismissed)removeNotification()
    }
    else->{
-    if(exiting)return START_NOT_STICKY
+    if(runState.isExiting)return START_NOT_STICKY
     if(ResourceStore(this).current()==null){removeNotification();LiveState.publish(RecognitionState(error="Download resources first"));stopSelf();return START_NOT_STICKY}
     startRecognitionForeground(renewDismissalToken=true)
-    synchronized(stateLock){if(!desired){desired=true;generation++};stateLock.notifyAll()}
+    synchronized(stateLock){runState.start();stateLock.notifyAll()}
     LiveState.publish(RecognitionState(listening=true,resident=true,phase="…"));event("resume_requested")
    }
   }
-  if(!desired)showPausedNotification()
+  if(!runState.isListening)showPausedNotification()
   if(owner==null)owner=Thread({engineLoop()},"tango-engine-owner").apply{start()}
   return START_NOT_STICKY
  }
- private fun active(token:Long)=desired&&!exiting&&generation==token
+ private fun active(token:Long)=runState.isActive(token)
  private fun stopCapture(){runCatching{recorder?.stop()};captureThread?.interrupt()}
  private fun releaseWake(){synchronized(stateLock){if(wake?.isHeld==true)wake?.release()}}
  private fun requestExit(){
-  synchronized(stateLock){if(exiting)return;exiting=true;desired=false;generation++;stateLock.notifyAll()}
+  synchronized(stateLock){if(runState.isExiting)return;runState.exit();stateLock.notifyAll()}
   event("exit_requested");stopCapture();WatchAudioInput.close();PhoneWatch.stopRemoteCapture();releaseWake();LiveState.publish(RecognitionState(resident=true,phase="…"))
   if(owner==null){io.shutdown();finishExit()}
  }
  override fun onDestroy(){
   destroyed=true
-  val wasExiting=exiting
-  synchronized(stateLock){exiting=true;desired=false;generation++;stateLock.notifyAll()}
+  val wasExiting=runState.isExiting
+  synchronized(stateLock){runState.exit();stateLock.notifyAll()}
   stopCapture();WatchAudioInput.close();PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false;releaseWake()
   if(!wasExiting&&owner!=null)LiveState.publish(RecognitionState())
   if(owner==null)io.shutdown()
@@ -173,11 +181,13 @@ class RecognitionService:Service(){
  private fun engineLoop(){
   try{
    while(true){
-    val token=synchronized(stateLock){while(!desired&&!exiting&&!reloadPending)stateLock.wait();if(exiting)null else if(reloadPending){reloadPending=false;-1L}else generation}
-    if(token==null)break
-    if(token==-1L){model?.close();model=null;if(native!=0L)NativeEngine.close(native);native=0L;bundle?.let{ResourcePins.release(it)};bundle=null;ResourceStore(this).cleanupUnused();event("resources_released");continue}
+    val token=synchronized(stateLock){
+     while(!runState.hasWork())stateLock.wait()
+     runState.nextWork()
+    }?:break
+    if(token==RecognitionRunState.RELOAD_RESOURCES){model?.close();model=null;if(native!=0L)NativeEngine.close(native);native=0L;bundle?.let{ResourcePins.release(it)};bundle=null;ResourceStore(this).cleanupUnused();event("resources_released");continue}
     runSession(token)
-    synchronized(stateLock){if(!desired&&!exiting){LiveState.publish(LiveState.current.copy(listening=false,resident=true,phase="Ⅱ",best=null,second=null));event("pause_complete");refreshNotification()}}
+    synchronized(stateLock){if(!runState.isListening&&!runState.isExiting){LiveState.publish(LiveState.current.copy(listening=false,resident=true,phase="Ⅱ",best=null,second=null));event("pause_complete");refreshNotification()}}
    }
   }finally{
    stopCapture();releaseWake();model?.close();model=null;if(native!=0L)NativeEngine.close(native);native=0L
@@ -231,15 +241,21 @@ class RecognitionService:Service(){
       if(!captureLogged&&ar!=null){captureLogged=true;event("capture_configuration",PhoneCapture.describe(ar).put("requested_mode",captureMode))}
       recent.append(block);queue.put(block);captured.addAndGet(block.size.toLong())
      }
-    }catch(e:Exception){if(active(token)){synchronized(stateLock){if(active(token)){desired=false;generation++}};LiveState.publish(RecognitionState(resident=true,error=e.message?:"Audio capture failed"))}}
+    }catch(e:Exception){
+     synchronized(stateLock){
+      if(active(token)){runState.pause();LiveState.publish(RecognitionState(resident=true,error=e.message?:"Audio capture failed"))}
+     }
+    }
    },"tango-audio").apply{start()}
    var t=SystemClock.elapsedRealtimeNanos()
    if(model==null){if(bundle==null)bundle=ResourceStore(this).pinCurrent()?:throw IOException("Download resources first");FileInputStream(bundle!!.model).channel.use{ch->model=Interpreter(ch.map(java.nio.channels.FileChannel.MapMode.READ_ONLY,0,ch.size()),Interpreter.Options().setNumThreads(2))}
    modelLoads++;event("model_loaded");timing("model_load",t)}
-   if(exiting)return
+   if(runState.isExiting)return
    if(native==0L){t=SystemClock.elapsedRealtimeNanos();native=NativeEngine.initFile(bundle!!.catalog.absolutePath);check(native!=0L){"Index initialization failed"};indexLoads++;event("index_loaded");timing("index_load",t)}
-   if(!active(token))return
-   PhoneWatch.activeBundle=bundle;PhoneWatch.engineReady=true;PhoneWatch.changed()
+   synchronized(stateLock){
+    if(!active(token))return
+    PhoneWatch.activeBundle=bundle;PhoneWatch.engineReady=true;PhoneWatch.changed()
+   }
    NativeEngine.reset(native)
    replay?.log("configuration",JSONObject().put("bundle_version",bundle!!.version).put("app_version",packageManager.getPackageInfo(packageName,0).versionName).put("adaptive",store.adaptiveRecognition).put("adaptive_interval",store.adaptiveInterval).put("early_answer_gate",store.earlyAnswerGate).put("dj",store.dj).put("watch_interval_ms",store.watchUpdateInterval).put("watch_immediate_percent",store.watchImmediatePercent))
    val input=ByteBuffer.allocateDirect(256*33*4).order(ByteOrder.nativeOrder());val output=ByteBuffer.allocateDirect(128*4).order(ByteOrder.nativeOrder())
@@ -395,7 +411,16 @@ class RecognitionService:Service(){
    captureThread?.interrupt()
   }catch(e:Throwable){
    replayError=e.message?:e.javaClass.simpleName
-   if(active(token)){val error=e.message?:e.javaClass.simpleName;File(dir,"error.txt").writeText(e.stackTraceToString());synchronized(stateLock){desired=false;generation++};LiveState.publish(RecognitionState(resident=true,error=error));event("session_error",JSONObject().put("message",error));refreshNotification()}
+   if(active(token)){
+    val error=e.message?:e.javaClass.simpleName
+    File(dir,"error.txt").writeText(e.stackTraceToString())
+    synchronized(stateLock){
+     if(active(token)){
+      runState.pause();LiveState.publish(RecognitionState(resident=true,error=error))
+      event("session_error",JSONObject().put("message",error));refreshNotification()
+     }
+    }
+   }
   }finally{
    stopCapture();runCatching{captureThread?.join(2000)};captureThread=null;recorder?.release();recorder=null
    runCatching{adaptiveWorker?.close()}.onFailure{if(replay!=null){replaySuccess=false;replayError="Adaptive worker failed: ${it.message}"}}
@@ -405,7 +430,7 @@ class RecognitionService:Service(){
    releaseWake();if(native!=0L)NativeEngine.reset(native);event("session_closed",JSONObject().put("session",session));if(writesClosed)SessionFiles.end(store.root,session)
    if(replay!=null){
     runCatching{PhoneWatch.awaitReplayTrace()}.onFailure{replaySuccess=false;replayError="Watch trace did not drain"}
-    synchronized(stateLock){desired=false;generation++}
+    synchronized(stateLock){runState.pause()}
     runCatching{File(dir,"replay.json").writeText(JSONObject().put("output",replay.directory.absolutePath).put("total_seconds",replay.totalSeconds).toString());dir.listFiles()?.filter{it.isFile}?.forEach{it.copyTo(File(replay.directory,it.name),overwrite=true)}}
     replay.finish(replaySuccess&&writesClosed,replayError);AudioReplay.release(replay)
    }
