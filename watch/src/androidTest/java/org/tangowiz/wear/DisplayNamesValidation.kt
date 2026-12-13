@@ -60,7 +60,7 @@ object DisplayNamesValidation {
    check(!WatchCache.capturing&&!DisplaySession.enabled(ctx)){"Do not interrupt an active display or capture"}
    changedPreferences=true
    preferences.edit().clear().commit()
-   val fixture=JSONObject().put("protocol",1).put("supportedProtocols",JSONArray(listOf(1))).put("capabilities",JSONArray(listOf(WearProtocol.ORCHESTRA_KEYWORD))).put("revision",old.optLong("revision")+1000).put("updatedAt",System.currentTimeMillis()).put("listening",false).put("ready",true).put("microphone","phone").put("best",JSONObject().put("orchestra","Miguel Caló").put("singer","Alberto Podestá").put("title","Jamás retornarás").put("percent",90).put("orchestraKeyword",JSONObject().put("text","Caló").put("placement","in_name")))
+   val fixture=JSONObject().put("protocol",1).put("supportedProtocols",JSONArray(listOf(1))).put("capabilities",JSONArray(listOf(WearProtocol.ORCHESTRA_KEYWORD))).put("revision",old.optLong("revision")+1000).put("updatedAt",System.currentTimeMillis()).put("listening",true).put("ready",true).put("microphone","phone").put("best",JSONObject().put("orchestra","Miguel Caló").put("singer","Alberto Podestá").put("title","Jamás retornarás").put("percent",90).put("orchestraKeyword",JSONObject().put("text","Caló").put("placement","in_name")))
    ui{WatchCache.connected=true;WatchCache.accept(fixture)}
    check(WatchCache.orchestra()=="Miguel Caló"&&WatchCache.singer().isEmpty())
    checks.put("defaults preserve the existing orchestra display and hide the singer")

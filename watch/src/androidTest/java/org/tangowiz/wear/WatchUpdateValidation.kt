@@ -23,7 +23,7 @@ object WatchUpdateValidation {
   fun ui(block:()->Unit){var error:Throwable?=null;i.runOnMainSync{try{block()}catch(e:Throwable){error=e}};error?.let{throw it}}
   var revision=original.optLong("revision")+1000
   fun state(title:String,percent:Int,threshold:Int)=JSONObject().put("revision",++revision).put("updatedAt",System.currentTimeMillis())
-   .put("microphone","phone").put("listening",false).put("ready",true).put("updateIntervalMs",5000)
+   .put("microphone","phone").put("listening",true).put("ready",true).put("updateIntervalMs",5000)
    .put("immediateUpdatePercent",threshold).put("best",JSONObject().put("orchestra",title).put("title",title).put("percent",percent))
   fun field(name:String)=AmbientDisplayActivity::class.java.getDeclaredField(name).apply{isAccessible=true}
   fun views(v:View):List<View> =listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{views(v.getChildAt(it))}else emptyList()

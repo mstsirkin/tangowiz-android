@@ -29,7 +29,7 @@ object SingerRevealValidation {
    check(!WatchCache.capturing&&!DisplaySession.enabled(ctx)){"Do not interrupt an active session"}
    prefs.edit().putBoolean("show_singer",true).putBoolean("singer_first_name",false).commit()
    var revision=old.optLong("revision")+1000
-   fun fixture(name:String,credit:String)=JSONObject().put("protocol",1).put("revision",++revision).put("updatedAt",System.currentTimeMillis()).put("microphone","phone").put("listening",false).put("best",JSONObject().put("id",name).put("orchestra",name).put("singer",credit).put("title","Synthetic display fixture").put("percent",90))
+   fun fixture(name:String,credit:String)=JSONObject().put("protocol",1).put("revision",++revision).put("updatedAt",System.currentTimeMillis()).put("microphone","phone").put("listening",true).put("best",JSONObject().put("id",name).put("orchestra",name).put("singer",credit).put("title","Synthetic display fixture").put("percent",90))
    ui{WatchCache.connected=true;WatchCache.accept(fixture("Juan D’Arienzo","Alberto Echagüe"))}
    for(fullScreen in listOf(false,true)){
     activity=i.startActivitySync(Intent(ctx,if(fullScreen)AmbientDisplayActivity::class.java else WatchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

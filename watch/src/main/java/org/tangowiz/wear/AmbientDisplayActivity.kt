@@ -12,6 +12,7 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.wear.ambient.AmbientLifecycleObserver
+import org.json.JSONObject
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -22,6 +23,7 @@ class AmbientDisplayActivity:ComponentActivity(){
  private lateinit var orchestra:OrchestraNameView
  private lateinit var singer:SingerNameView
  private lateinit var song:TextView
+ private lateinit var play:Button
  private lateinit var status:TextView
  private lateinit var percent:TextView
  private lateinit var footer:LinearLayout
@@ -31,10 +33,18 @@ class AmbientDisplayActivity:ComponentActivity(){
  private var permissionAsked=false
  private var renderedMatch=""
  private var renderedConfident=false
+ private var renderedStopped=false
+ private fun phoneStopped()=WatchCache.state.opt("listening")==false
+ private fun canStart()=!ambient&&phoneStopped()&&WatchCache.connected&&WatchCache.protocolCompatible&&WatchCache.pending.isEmpty()
  private fun matchKey()=WatchCache.state.optJSONObject("best")?.let{listOf("id","orchestra","title","singer","year").joinToString("|"){field->it.optString(field)}}?:""
  private var started=false
  private val handler=Handler(Looper.getMainLooper())
- private val changed:()->Unit={runOnUiThread{if(started){if(!DisplaySession.enabled(this))finish() else if(!ambient||(WatchCache.immediateResult()&&(matchKey()!=renderedMatch||!renderedConfident)))render()}}}
+ private val changed:()->Unit={runOnUiThread{
+  if(started){
+   if(!DisplaySession.enabled(this))finish()
+   else if(!ambient||phoneStopped()!=renderedStopped||(WatchCache.immediateResult()&&(matchKey()!=renderedMatch||!renderedConfident)))render()
+  }
+ }}
  private val minute=object:Runnable{override fun run(){if(started&&!ambient){render();scheduleMinute()}}}
  private val callbacks=object:AmbientLifecycleObserver.AmbientLifecycleCallback{
   override fun onEnterAmbient(ambientDetails:AmbientLifecycleObserver.AmbientDetails){ambient=true;lowBit=ambientDetails.deviceHasLowBitAmbient;burnIn=ambientDetails.burnInProtectionRequired;handler.removeCallbacks(minute);render()}
@@ -54,6 +64,12 @@ class AmbientDisplayActivity:ComponentActivity(){
   orchestra=OrchestraNameView(this).apply{setTextColor(Color.WHITE);ResultTouchControls.bind(this);contentDescription="Orchestra; tap to update, hold to reset recognition, keeping two seconds";maxLines=2;setTypeface(null,Typeface.BOLD);setAutoSizeTextTypeUniformWithConfiguration(18,40,1,TypedValue.COMPLEX_UNIT_SP)};content.addView(orchestra,LinearLayout.LayoutParams(-1,0,2f))
   singer=SingerNameView(this).apply{setTextColor(Color.LTGRAY);visibility=View.GONE};content.addView(singer,LinearLayout.LayoutParams(-1,dp(36)))
   song=label(18f).apply{maxLines=2;setAutoSizeTextTypeUniformWithConfiguration(12,20,1,TypedValue.COMPLEX_UNIT_SP)};content.addView(song,LinearLayout.LayoutParams(-1,0,1f))
+  play=Button(this).apply{
+   text="▶";textSize=48f;contentDescription="Start listening"
+   setBackgroundColor(Color.TRANSPARENT)
+   setOnClickListener{if(canStart())WatchLink.set(JSONObject().put("listening",true))}
+  }
+  content.addView(play,LinearLayout.LayoutParams(-1,0,3f))
   status=label(10f).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};content.addView(status,LinearLayout.LayoutParams(-1,dp(16)))
   footer=LinearLayout(this).apply{gravity=Gravity.CENTER}
   percent=label(14f);footer.addView(percent,LinearLayout.LayoutParams(0,-1,1f))
@@ -76,27 +92,37 @@ class AmbientDisplayActivity:ComponentActivity(){
   if(!::content.isInitialized)return
   renderedMatch=matchKey()
   renderedConfident=WatchCache.immediateResult()
+  renderedStopped=phoneStopped()
   clock.text=LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-  val stale=WatchCache.stale();val name=uncertain(WatchCache.orchestra())
-  orchestra.showName(if(stale&&name!="—"&&!name.startsWith("?"))"? $name" else name,WatchCache.keyword(),WatchCache.fullOrchestra())
-  singer.visibility=if(WatchCache.singer().isBlank())View.GONE else View.VISIBLE
-  singer.showCredit(WatchCache.fullSinger(),DisplayPreferences.singerFirstName);singer.isClickable=!ambient
-  song.text=uncertain(WatchCache.song())
-  val best=WatchCache.state.optJSONObject("best");val confidence=best?.optInt("percent")?.coerceIn(0,100)
-  percent.text=confidence?.let{"$it%"}?:""
+  val stale=WatchCache.stale()
+  play.visibility=if(renderedStopped)View.VISIBLE else View.GONE
+  play.isEnabled=canStart()
+  play.setTextColor(if(play.isEnabled)Color.WHITE else Color.LTGRAY)
+  orchestra.visibility=if(renderedStopped)View.GONE else View.VISIBLE
+  song.visibility=orchestra.visibility
+  singer.visibility=if(renderedStopped||WatchCache.singer().isBlank())View.GONE else View.VISIBLE
+  if(renderedStopped)percent.text="" else {
+   val name=uncertain(WatchCache.orchestra())
+   orchestra.showName(if(stale&&name!="—"&&!name.startsWith("?"))"? $name" else name,WatchCache.keyword(),WatchCache.fullOrchestra())
+   singer.showCredit(WatchCache.fullSinger(),DisplayPreferences.singerFirstName);singer.isClickable=!ambient
+   song.text=uncertain(WatchCache.song())
+   val confidence=WatchCache.state.optJSONObject("best")?.optInt("percent")?.coerceIn(0,100)
+   percent.text=confidence?.let{"$it%"}?:""
+  }
   status.text=when{
    Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED->"Enable notifications to keep display"
    !WatchCache.protocolCompatible->WatchCache.error
+   renderedStopped&&WatchCache.pending.isNotBlank()->WatchCache.pending
+   renderedStopped&&WatchCache.error.isNotBlank()->WatchCache.error
    !WatchCache.connected->"Disconnected · cached"
    WatchCache.state.optString("error").isNotBlank()->WatchCache.state.optString("error")
-   !WatchCache.state.optBoolean("listening")->"Ⅱ"
    stale->"Cached"
    else->""
   }
   footer.visibility=if(ambient)View.INVISIBLE else View.VISIBLE
   val color=if(ambient||stale)Color.LTGRAY else Color.rgb(160,225,190)
   orchestra.setTextColor(color);percent.setTextColor(color)
-  for(view in listOf(clock,orchestra,singer,song,status,percent))view.paint.isAntiAlias=!(ambient&&lowBit)
+  for(view in listOf(clock,orchestra,singer,song,play,status,percent))view.paint.isAntiAlias=!(ambient&&lowBit)
   if(ambient&&burnIn){val tick=System.currentTimeMillis()/60000;content.translationX=dp((tick%5).toInt()-2).toFloat();content.translationY=dp(((tick/5)%5).toInt()-2).toFloat()}else{content.translationX=0f;content.translationY=0f}
  }
 }

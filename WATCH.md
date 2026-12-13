@@ -46,6 +46,8 @@ The display uses AndroidX ambient lifecycle callbacks and an Ongoing Activity at
 
 Back from the display, or its notification's Close display action, ends only that display session and notification. Identification and watch microphone capture remain separate. Explicit Home navigation is respected. When an already-selected ambient display needs the watch microphone started remotely, the permission/control flow returns to the full-screen display after starting the microphone service.
 
+When the phone reports that listening has stopped, the full-screen display shows ▶ in place of the song. Tap ▶ on the awake watch to start listening with the phone's selected microphone. The result view returns when the phone reports that listening has started.
+
 On Wear OS 5+, the Ongoing Activity supports staying visible past the return-to-face timeout. Older Wear OS versions can still apply their system return-to-face setting. Ambient drawing frequency remains controlled by Wear OS; this mode does not remove power-management limits. Physical Watch 2 behavior, sound quality, battery and latency still require device testing.
 
 ## Immediate confidence transitions (phone 0.5.2)

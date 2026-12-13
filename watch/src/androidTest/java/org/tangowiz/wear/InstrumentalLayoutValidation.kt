@@ -23,7 +23,7 @@ object InstrumentalLayoutValidation {
   fun song()=views(activity!!.window.decorView).filterIsInstance<TextView>().single{it.text.toString()=="A very long tango title for the singer layout"}
   try{
    DisplayPreferences.showSinger=true;DisplayPreferences.singerFirstName=true
-   val fixture=JSONObject().put("protocol",1).put("supportedProtocols",JSONArray(listOf(1))).put("revision",System.currentTimeMillis()).put("updatedAt",System.currentTimeMillis()).put("listening",false).put("ready",true).put("microphone","phone").put("best",JSONObject().put("id","layout-test").put("orchestra","Pedro Laurenz").put("singer","Héctor Farrel").put("title","A very long tango title for the singer layout").put("percent",90))
+   val fixture=JSONObject().put("protocol",1).put("supportedProtocols",JSONArray(listOf(1))).put("revision",System.currentTimeMillis()).put("updatedAt",System.currentTimeMillis()).put("listening",true).put("ready",true).put("microphone","phone").put("best",JSONObject().put("id","layout-test").put("orchestra","Pedro Laurenz").put("singer","Héctor Farrel").put("title","A very long tango title for the singer layout").put("percent",90))
    ui{WatchCache.connected=true;WatchCache.accept(fixture)}
    activity=i.startActivitySync(Intent(ctx,AmbientDisplayActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as AmbientDisplayActivity;i.waitForIdleSync();frame()
    var singerHeight=0;var songHeight=0
