@@ -17,6 +17,8 @@ class FileReplayInstrumentation:Instrumentation(){
  private lateinit var args:Bundle
  override fun onCreate(arguments:Bundle?){super.onCreate(arguments);args=arguments?:Bundle();start()}
  override fun onStart(){
+  if(args.getString("mode")=="release_controls"){ReleaseControlsValidation.run(this);return}
+  if(args.getString("mode")=="resident"){ResidentValidation.run(this);return}
   if(args.getString("title_variants")=="true"){TitleVariantValidation.run(this);return}
   if(args.getString("vibration")=="true"){VibrationValidation.run(this);return}
   if(args.getString("capture_modes")=="true"){
