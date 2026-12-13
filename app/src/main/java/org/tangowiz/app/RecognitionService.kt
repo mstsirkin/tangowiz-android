@@ -5,7 +5,9 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.*
+import android.widget.RemoteViews
 import org.json.JSONObject
 import org.tensorflow.lite.Interpreter
 import java.io.*
@@ -25,6 +27,10 @@ class RecognitionService:Service(){
   const val PAUSE="PAUSE"
   const val EXIT="EXIT"
   const val EXIT_ACTIVITY="org.tangowiz.app.EXIT_ACTIVITY"
+  const val PLAY_ICON="▶"
+  const val PAUSE_ICON="Ⅱ"
+  private const val DISMISS_NOTIFICATION="DISMISS_NOTIFICATION"
+  private const val NOTIFICATION_ID=1
  }
  private val stateLock=Object()
  @Volatile private var desired=false
@@ -45,26 +51,57 @@ class RecognitionService:Service(){
  private var modelLoads=0
  private var indexLoads=0
  private val main=Handler(Looper.getMainLooper())
+ private var notificationToken:Uri?=null
+ private var foreground=false
+ private var destroyed=false
  override fun onBind(intent:Intent?)=null
  override fun onCreate(){super.onCreate();store=Store(this);PhoneWatch.init(this);getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("recognition","Recognition",NotificationManager.IMPORTANCE_LOW))}
  private fun event(name:String,extra:JSONObject=JSONObject()){store.append(File(store.root,"lifecycle.jsonl"),extra.put("event",name).put("time",Instant.now().toString()).put("generation",generation).put("model_loads",modelLoads).put("index_loads",indexLoads))}
- private fun notification():Notification {
-  fun command(action:String,id:Int,foreground:Boolean=false):PendingIntent {
-   val intent=Intent(this,RecognitionService::class.java).setAction(action)
-   return if(foreground)PendingIntent.getForegroundService(this,id,intent,PendingIntent.FLAG_IMMUTABLE) else PendingIntent.getService(this,id,intent,PendingIntent.FLAG_IMMUTABLE)
-  }
+ private fun notification(token:Uri,listening:Boolean):Notification {
+  val command=Intent(this,RecognitionService::class.java).setAction(if(listening)PAUSE else RESUME)
+  val toggle=if(listening)PendingIntent.getService(this,1,command,PendingIntent.FLAG_IMMUTABLE)
+   else PendingIntent.getForegroundService(this,2,command,PendingIntent.FLAG_IMMUTABLE)
+  val dismiss=PendingIntent.getService(this,3,
+   Intent(this,RecognitionService::class.java).setAction(DISMISS_NOTIFICATION).setData(token),PendingIntent.FLAG_IMMUTABLE)
   val open=PendingIntent.getActivity(this,4,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
-  return Notification.Builder(this,"recognition").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(if(AudioReplay.current!=null)"TangoWiz · Audio replay" else "TangoWiz")
-   .setContentText(if(exiting)"Exiting…" else if(desired)"Listening" else "Identification paused")
-   .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-   .addAction(Notification.Action.Builder(null,if(desired)"Pause" else "Resume",command(if(desired)PAUSE else RESUME,if(desired)1 else 2,!desired)).build())
-   .addAction(Notification.Action.Builder(null,"Open",open).build())
-   .addAction(Notification.Action.Builder(null,"Exit",command(EXIT,3)).build()).build()
+  val controls=RemoteViews(packageName,R.layout.recognition_notification).apply{
+   setTextViewText(R.id.notification_listen,if(listening)PAUSE_ICON else PLAY_ICON)
+   setContentDescription(R.id.notification_listen,if(listening)"Stop listening" else "Start listening")
+   setOnClickPendingIntent(R.id.notification_listen,toggle)
+  }
+  return Notification.Builder(this,"recognition").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+   .setShowWhen(false).setOnlyAlertOnce(true).setContentIntent(open).setDeleteIntent(dismiss)
+   .setCustomContentView(controls).setStyle(Notification.DecoratedCustomViewStyle()).apply{
+    if(Build.VERSION.SDK_INT>=31&&listening)setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+   }.build()
  }
- private fun startRecognitionForeground(){
-  if(Build.VERSION.SDK_INT>=29)startForeground(1,notification(),if(store.microphone=="watch")android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(1,notification())
+ private fun startRecognitionForeground(renewDismissalToken:Boolean=false){
+  // A queued swipe from before an explicit start cannot stop the new session.
+  val token=notificationToken?.takeUnless{renewDismissalToken}?:Uri.fromParts("recognition",java.util.UUID.randomUUID().toString(),null)
+  notificationToken=token
+  val notice=notification(token,true)
+  if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,notice,if(store.microphone=="watch")android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NOTIFICATION_ID,notice)
+  foreground=true
  }
- private fun refreshNotification(){main.post{if(!exiting)getSystemService(NotificationManager::class.java).notify(1,notification())}}
+ private fun showPausedNotification(){
+  val token=notificationToken?:return
+  if(foreground){
+   stopForeground(STOP_FOREGROUND_DETACH)
+   foreground=false
+  }
+  getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,notification(token,false))
+ }
+ private fun removeNotification(){
+  notificationToken=null
+  if(foreground){
+   stopForeground(STOP_FOREGROUND_REMOVE)
+   foreground=false
+  }
+  getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+ }
+ private fun refreshNotification(){
+  main.post{if(!desired&&!exiting)showPausedNotification()}
+ }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
   if(exiting)return START_NOT_STICKY
   when(intent?.action){
@@ -81,19 +118,32 @@ class RecognitionService:Service(){
     }
     PhoneWatch.changed()
    }
-   RESTART->{if(intent.getBooleanExtra("automatic_input_restart",false)&&!desired)return START_NOT_STICKY;synchronized(stateLock){desired=true;generation++;stateLock.notifyAll()};stopCapture();LiveState.publish(RecognitionState(listening=true,resident=true,phase="…",error=intent.getStringExtra("input_error")?:""));event("input_restart_requested")}
-   PAUSE,"STOP"->{
+   RESTART->{
+    if(intent.getBooleanExtra("automatic_input_restart",false)&&!desired)return START_NOT_STICKY
+    startRecognitionForeground()
+    synchronized(stateLock){desired=true;generation++;stateLock.notifyAll()};stopCapture()
+    LiveState.publish(RecognitionState(listening=true,resident=true,phase="…",error=intent.getStringExtra("input_error")?:""));event("input_restart_requested")
+   }
+   PAUSE,"STOP",DISMISS_NOTIFICATION->{
+    val dismissed=intent?.action==DISMISS_NOTIFICATION
+    if(dismissed&&(notificationToken==null||intent?.data!=notificationToken)){
+     if(owner==null)stopSelfResult(startId)
+     return START_NOT_STICKY
+    }
     synchronized(stateLock){desired=false;generation++;resetLookback=null;recentAudio=null;stateLock.notifyAll()}
-    stopCapture();WatchAudioInput.close();PhoneWatch.stopRemoteCapture();releaseWake();LiveState.publish(RecognitionState(resident=true,phase="Ⅱ"));event("pause_requested")
+    stopCapture();WatchAudioInput.close();releaseWake()
+    LiveState.publish(RecognitionState(resident=true,phase="Ⅱ"));PhoneWatch.stopRemoteCapture();event("pause_requested")
+    if(dismissed)removeNotification()
    }
    else->{
     if(exiting)return START_NOT_STICKY
-    if(ResourceStore(this).current()==null){LiveState.publish(RecognitionState(error="Download resources first"));stopSelf();return START_NOT_STICKY}
+    if(ResourceStore(this).current()==null){removeNotification();LiveState.publish(RecognitionState(error="Download resources first"));stopSelf();return START_NOT_STICKY}
+    startRecognitionForeground(renewDismissalToken=true)
     synchronized(stateLock){if(!desired){desired=true;generation++};stateLock.notifyAll()}
     LiveState.publish(RecognitionState(listening=true,resident=true,phase="…"));event("resume_requested")
    }
   }
-  startRecognitionForeground()
+  if(!desired)showPausedNotification()
   if(owner==null)owner=Thread({engineLoop()},"tango-engine-owner").apply{start()}
   return START_NOT_STICKY
  }
@@ -103,12 +153,22 @@ class RecognitionService:Service(){
  private fun requestExit(){
   synchronized(stateLock){if(exiting)return;exiting=true;desired=false;generation++;stateLock.notifyAll()}
   event("exit_requested");stopCapture();WatchAudioInput.close();PhoneWatch.stopRemoteCapture();releaseWake();LiveState.publish(RecognitionState(resident=true,phase="…"))
-  if(owner==null){io.shutdown();finishExit()} else getSystemService(NotificationManager::class.java).notify(1,notification())
+  if(owner==null){io.shutdown();finishExit()}
  }
- override fun onDestroy(){synchronized(stateLock){exiting=true;desired=false;generation++;stateLock.notifyAll()};stopCapture();WatchAudioInput.close();PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false;releaseWake();super.onDestroy()}
+ override fun onDestroy(){
+  destroyed=true
+  val wasExiting=exiting
+  synchronized(stateLock){exiting=true;desired=false;generation++;stateLock.notifyAll()}
+  stopCapture();WatchAudioInput.close();PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false;releaseWake()
+  if(!wasExiting&&owner!=null)LiveState.publish(RecognitionState())
+  if(owner==null)io.shutdown()
+  super.onDestroy()
+ }
  private fun finishExit(){main.post{
+  if(destroyed)return@post
+  PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false
   LiveState.publish(RecognitionState(exited=true));sendBroadcast(Intent(EXIT_ACTIVITY).setPackage(packageName))
-  stopForeground(STOP_FOREGROUND_REMOVE);getSystemService(NotificationManager::class.java).cancel(1);stopSelf()
+  removeNotification();stopSelf()
  }}
  private fun engineLoop(){
   try{
@@ -120,7 +180,7 @@ class RecognitionService:Service(){
     synchronized(stateLock){if(!desired&&!exiting){LiveState.publish(LiveState.current.copy(listening=false,resident=true,phase="Ⅱ",best=null,second=null));event("pause_complete");refreshNotification()}}
    }
   }finally{
-   stopCapture();releaseWake();PhoneWatch.activeBundle=null;PhoneWatch.engineReady=false;model?.close();model=null;if(native!=0L)NativeEngine.close(native);native=0L
+   stopCapture();releaseWake();model?.close();model=null;if(native!=0L)NativeEngine.close(native);native=0L
    bundle?.let{ResourcePins.release(it)};bundle=null;ResourceStore(this).cleanupUnused()
    io.shutdown();runCatching{io.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS)}
    event("engine_closed");finishExit()
