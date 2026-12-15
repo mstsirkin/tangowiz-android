@@ -148,9 +148,12 @@ internal object CleanHistory {
   }
   return plays(rows).map{members->
    val first=input[members.first()]
-   val best=input[members.maxBy{rows[it].score}]
+   // Earlier tentative rows can include unrelated credits even at a higher score.
+   val stable=members.filter{input[it].optBoolean("winner_only")}
+   val best=input[stable.ifEmpty{members}.maxBy{rows[it].score}]
    val last=input[members.last()]
-   val dates=members.flatMap{Candidate.fromJson(input[it]).labels("year")}.distinct()
+   val dates=if(stable.isNotEmpty())Candidate.fromJson(best).labels("year")
+    else members.flatMap{Candidate.fromJson(input[it]).labels("year")}.distinct()
    val date=displayDate(dates,best.optString("year"))
    JSONObject(best.toString()).apply {
     put("time",first.optString("time"))

@@ -127,13 +127,14 @@ object MetadataLabels{
 object RecordingHistory{
  private fun djMode(row:JSONObject):String{val dj=row.optJSONObject("dj")?:return "legacy";return "${dj.optBoolean("requested")}|${dj.optBoolean("available")}|${dj.optString("dataVersion")}"}
  fun consecutive(rows:List<JSONObject>):List<JSONObject>{val grouped=mutableListOf<JSONObject>();for(row in rows){val previous=grouped.lastOrNull();if(previous!=null&&previous.optString("session")==row.optString("session")&&djMode(previous)==djMode(row)&&Candidate.fromJson(previous).aliases.intersect(Candidate.fromJson(row).aliases).isNotEmpty()){grouped[grouped.lastIndex]=merge(previous,row)}else grouped.add(JSONObject(row.toString()))};return grouped}
- private fun merge(old:JSONObject,new:JSONObject):JSONObject{val a=Candidate.fromJson(old);val b=Candidate.fromJson(new);return JSONObject(new.toString()).apply{remove("groupId");remove("group_id");remove("runner_up_group")}.put("sourceIds",JSONArray((a.aliases+b.aliases).sorted())).put("metadataAlternatives",JSONObject().also{j->for(field in MetadataLabels.fields){val authoritative=b.metadataAlternatives.containsKey(field)&&b.aliases.containsAll(a.aliases)&&b.labels(field).isNotEmpty();j.put(field,JSONArray(if(authoritative)b.labels(field) else (a.labels(field)+b.labels(field)).distinct()))}}).put("time",old.optString("time",new.optString("time"))).put("last_time",new.optString("time"))}
+ private fun merge(old:JSONObject,new:JSONObject):JSONObject{val a=Candidate.fromJson(old);val b=Candidate.fromJson(new);return JSONObject(new.toString()).apply{remove("groupId");remove("group_id");remove("runner_up_group")}.put("sourceIds",JSONArray((a.aliases+b.aliases).sorted())).put("metadataAlternatives",JSONObject().also{j->for(field in MetadataLabels.fields){val authoritative=new.optBoolean("winner_only") || b.metadataAlternatives.containsKey(field)&&b.aliases.containsAll(a.aliases)&&b.labels(field).isNotEmpty();j.put(field,JSONArray(if(authoritative)b.labels(field) else (a.labels(field)+b.labels(field)).distinct()))}}).put("time",old.optString("time",new.optString("time"))).put("last_time",new.optString("time"))}
 }
 
 /** Orchestra rows are presentation only: a winning recording's identity never absorbs its competitors. */
 object OrchestraPresentation{
  fun candidates(result:JSONObject?):List<Candidate>{val a=result?.optJSONArray("candidates")?:return emptyList();return (0 until a.length()).mapNotNull{a.optJSONObject(it)?.let(Candidate::fromJson)}}
- fun merge(candidates:List<Candidate>):List<Candidate>{
+ @JvmOverloads
+ fun merge(candidates:List<Candidate>, stableRecording:Candidate?=null):List<Candidate>{
   val rows=mutableListOf<MutableList<Candidate>>();val byOrchestra=linkedMapOf<String,MutableList<Candidate>>()
   val recordings=mutableListOf<Candidate>();for(candidate in candidates.sortedByDescending{it.rankingScore})if(recordings.none{it.sameRecording(candidate)})recordings.add(candidate)
   val leader=recordings.firstOrNull() ?: return emptyList()
@@ -150,7 +151,11 @@ object OrchestraPresentation{
    if(row==null){val added=mutableListOf(candidate);byOrchestra[key]=added;rows.add(added)}else row.add(candidate)
   }
   return rows.map{members->val winner=members.first();if(members.size==1)winner else{
-   val alternatives=MetadataLabels.fields.associateWith{field->members.flatMap{it.labels(field)}.distinct()}
+   // Keep the ranked anchors and diagnostic contributors. Only a confirmed
+   // leader may use its native recording credits without the other songs.
+   val alternatives=if(winner===leader && stableRecording!=null && winner.sameRecording(stableRecording))
+    winner.metadataAlternatives
+   else MetadataLabels.fields.associateWith{field->members.flatMap{it.labels(field)}.distinct()}
    val provenance=members.flatMap{c->if(c.presentationContributors.isNotEmpty())c.presentationContributors else listOf(JSONObject().put("id",c.id).put("sourceIds",JSONArray(c.sourceIds)).put("metadataAlternatives",c.alternativesJson()).put("orchestra",c.orchestra).put("title",c.title).put("singer",c.singer).put("year",c.year).put("score",c.score).put("speed",c.speed).toString())}.distinct()
    winner.copy(metadataAlternatives=alternatives,presentationContributors=provenance)
   }}

@@ -259,7 +259,7 @@ class RecognitionService:Service(){
    NativeEngine.reset(native)
    replay?.log("configuration",JSONObject().put("bundle_version",bundle!!.version).put("app_version",packageManager.getPackageInfo(packageName,0).versionName).put("adaptive",store.adaptiveRecognition).put("adaptive_interval",store.adaptiveInterval).put("early_answer_gate",store.earlyAnswerGate).put("dj",store.dj).put("watch_interval_ms",store.watchUpdateInterval).put("watch_immediate_percent",store.watchImmediatePercent))
    val input=ByteBuffer.allocateDirect(256*33*4).order(ByteOrder.nativeOrder());val output=ByteBuffer.allocateDirect(128*4).order(ByteOrder.nativeOrder())
-   val pcmHistory=FloatArray(131072);var pcmSize=0;val nextFrame=IntArray(13);var baseSample=0L;var samples=0L;var lastLogged:Candidate?=null;var logSecond=-60.0;var lastFallback=-30.0;var hadSignal=false
+   val pcmHistory=FloatArray(131072);var pcmSize=0;val nextFrame=IntArray(13);var baseSample=0L;var samples=0L;var lastLogged:Candidate?=null;var lastWinnerOnly=false;var logSecond=-60.0;var lastFallback=-30.0;var hadSignal=false
    val fallbackResult=java.util.concurrent.atomic.AtomicReference<Triple<JSONObject,Long,Long>?>(null)
    val signalGeneration=java.util.concurrent.atomic.AtomicLong(0)
    // Matcher-context resets retain indexed timing. Offline musical endpoints
@@ -371,9 +371,7 @@ class RecognitionService:Service(){
     val djData=DjPopularity.table(bundle);val djRequested=store.dj
     val boosted=DjPopularity.rank(presentationPool.filter{ConfidenceVisibility.visible(ConfidenceCalibration.percent(bundle,it.score))},djData,djRequested)
     val settled=EarlyAnswerGate.visible(selectedResult?.optInt("frames")?:0,store.earlyAnswerGate)
-    val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=recordingLinks.attach(presented.firstOrNull());val second=recordingLinks.attach(presented.getOrNull(1))
     selectedResult=selectedResult?.let{JSONObject(it.toString()).put("dj",JSONObject().put("requested",djRequested).put("available",djData!=null).put("dataVersion",djData?.version?:""))}
-    synchronized(stateLock){if(active(token))LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))}
     val acoustic=OrchestraPresentation.candidates(selectedResult).sortedByDescending{it.score}
     val acousticBest=acoustic.firstOrNull()
     val titleRunnerScore=Candidate.distinctRunner(acousticBest,acoustic)?.score?:0.0
@@ -381,6 +379,11 @@ class RecognitionService:Service(){
     val warningUnambiguous=acousticBest!=null&&acousticBest.score-titleRunnerScore>=.08
     val warningCandidate=acousticBest?.rawJson?.let{JSONObject(it)}
     val timelyWarning=queue.size<=2&&active(token)
+    val identification=vibration.observe(offset+1,if(settled&&audibleWindow)acousticBest?.groupId else null,warningConfidence,warningUnambiguous,null,timelyWarning)
+    val stableRecording=acousticBest?.takeIf { vibration.isStableIdentification(offset+1,it.groupId) }
+    val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted,stableRecording).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=recordingLinks.attach(presented.firstOrNull());val second=recordingLinks.attach(presented.getOrNull(1))
+    val winnerOnly=stableRecording!=null && best?.sameRecording(stableRecording)==true
+    synchronized(stateLock){if(active(token))LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))}
     val ending=if(settled&&audibleWindow&&warningCandidate!=null){
      val query=selectedResult?.optDouble("queryOffsetSeconds",(nextFrame[6]-1)*.5)?:((nextFrame[6]-1)*.5)
      val raw=selectedResult?.optJSONArray("candidates")
@@ -391,10 +394,9 @@ class RecognitionService:Service(){
       if(recent?.optInt("frames")!=7)null else recent.optJSONArray("candidates")?.optJSONObject(0)?.let{endingReferences.candidate(it)}
      }
     }else null
-    val identification=vibration.observe(offset+1,if(settled&&audibleWindow)acousticBest?.groupId else null,warningConfidence,warningUnambiguous,null,timelyWarning)
     val confirmed=identification==VibrationSignalPolicy.Signal.IDENTIFIED&&timelyWarning&&
      acousticBest!=null&&best?.sameRecording(acousticBest)==true
-    if(best!=null&&(confirmed||lastLogged==null||!best.sameRecording(lastLogged!!)||best.djRequested!=lastLogged!!.djRequested||best.djAvailable!=lastLogged!!.djAvailable||best.djVersion!=lastLogged!!.djVersion||offset-logSecond>=5)){val logged=best;val raw=selectedResult;io.execute{store.result(logged,second,offset+1,session,raw,confirmed)};lastLogged=best;logSecond=offset}
+    if(best!=null&&(confirmed||(winnerOnly&&!lastWinnerOnly)||lastLogged==null||!best.sameRecording(lastLogged!!)||best.djRequested!=lastLogged!!.djRequested||best.djAvailable!=lastLogged!!.djAvailable||best.djVersion!=lastLogged!!.djVersion||offset-logSecond>=5)){val logged=best;val raw=selectedResult;io.execute{store.result(logged,second,offset+1,session,raw,confirmed,winnerOnly)};lastLogged=best;lastWinnerOnly=winnerOnly;logSecond=offset}
     val signal=if(ending!=null)VibrationSignalPolicy.Signal.ENDING else identification
     // Audio backlog would make a timely warning arrive late in the room.
     if(signal!=VibrationSignalPolicy.Signal.NONE){

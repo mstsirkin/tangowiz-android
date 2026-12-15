@@ -83,9 +83,10 @@ class Store(val context:Context) {
    }
   }
  }
- fun result(c:Candidate,second:Candidate?, seconds:Double,session:String,rawResult:JSONObject?=null,confirmed:Boolean=false){
+ fun result(c:Candidate,second:Candidate?, seconds:Double,session:String,rawResult:JSONObject?=null,confirmed:Boolean=false,winnerOnly:Boolean=false){
   if(!ConfidenceVisibility.visible(c.confidence))return
   val row=JSONObject().put("time",Instant.now().toString()).put("session",session).put("audio_seconds",seconds).put("id",c.id).put("sourceIds",JSONArray(c.aliases.sorted())).put("metadataAlternatives",c.alternativesJson()).put("presentationContributors",JSONArray(c.presentationContributors.map{raw->val contributor=JSONObject(raw);JSONObject().put("id",contributor.optString("id")).put("sourceIds",contributor.optJSONArray("sourceIds")?:JSONArray()).put("score",contributor.optDouble("score",0.0)).put("speed",contributor.optDouble("speed",1.0))})).put("orchestra",c.orchestra).put("title",c.title).put("singer",c.singer).put("year",c.year).put("score",c.score).put("ranking_score",c.rankingScore).put("dj",DjPopularity.record(c)).put("confidence_score",c.confidence).put("speed",c.speed).put("state",if(c.confidence>=70) "strong" else "tentative").put("runner_up",second?.id ?: "")
+  if(winnerOnly)row.put("winner_only",true)
   CleanHistory.evidence(rawResult,c,seconds,confirmed)?.let{row.put("clean_history",it)}
   append(history,row)
   if(rawResult!=null){val dir=File(root,session).apply{mkdirs()};append(File(dir,"matches.jsonl"),JSONObject().put("time",Instant.now().toString()).put("audio_seconds",seconds).put("result",rawResult))};LiveState.historyVersion.incrementAndGet()

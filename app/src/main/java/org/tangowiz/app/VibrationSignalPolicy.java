@@ -7,6 +7,12 @@ public final class VibrationSignalPolicy {
     private double since = Double.NaN, last = Double.NEGATIVE_INFINITY;
     private boolean ending, endingArmed;
 
+    /** True on each qualified observation, even after the one-shot signal was sent.
+     * A skipped (backlogged) observation cannot inherit the previous frame's decision. */
+    public boolean isStableIdentification(double now, String identity) {
+        return now == last && candidate.equals(identity) && now - since >= 2;
+    }
+
     public void clear() {
         candidate = identified = ""; since = Double.NaN;
         last = Double.NEGATIVE_INFINITY; ending = endingArmed = false;
@@ -39,7 +45,7 @@ public final class VibrationSignalPolicy {
         }
         if (!confident) { candidate = ""; since = Double.NaN; return Signal.NONE; }
         if (!identity.equals(candidate)) { candidate = identity; since = now; }
-        if (now - since < 2) return Signal.NONE;
+        if (!isStableIdentification(now, identity)) return Signal.NONE;
         if (!identity.equals(identified)) {
             identified = identity; ending = endingArmed = false; return Signal.IDENTIFIED;
         }

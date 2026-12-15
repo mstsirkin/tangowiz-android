@@ -61,6 +61,29 @@ public class VibrationSignalPolicyTest {
         assertEquals(NONE,p.observe(91.5,"song",90,true,predictor(1).prediction()));
         assertEquals(ENDING,p.observe(93.1,"song",90,true,predictor(1).prediction()));
     }
+    @Test public void stableCreditDecisionPersistsWithoutRebuzzingAndResetsOnAmbiguity() {
+        VibrationSignalPolicy p = new VibrationSignalPolicy();
+        p.observe(1,"a",70,true,null);
+        p.observe(2.5,"a",99,true,null);
+        assertFalse(p.isStableIdentification(2.5,"a"));
+        assertEquals(IDENTIFIED,p.observe(3,"a",70,true,null));
+        assertTrue(p.isStableIdentification(3,"a"));
+        assertFalse(p.isStableIdentification(3,"b"));
+        assertEquals(NONE,p.observe(4,"a",99,true,null));
+        assertTrue(p.isStableIdentification(4,"a"));
+        p.observe(5,"a",99,true,null,false);
+        assertFalse(p.isStableIdentification(5,"a"));
+        p.observe(6,"a",99,false,null);
+        assertFalse(p.isStableIdentification(6,"a"));
+        p.observe(7,"a",99,true,null);
+        assertFalse(p.isStableIdentification(7,"a"));
+        assertEquals(NONE,p.observe(9,"a",70,true,null));
+        assertTrue(p.isStableIdentification(9,"a"));
+        p.observe(10,"a",69,true,null);
+        assertFalse(p.isStableIdentification(10,"a"));
+        p.clear();
+        assertFalse(p.isStableIdentification(10,"a"));
+    }
     @Test public void clearAllowsSameRecordingAgain() {
         VibrationSignalPolicy p = new VibrationSignalPolicy();
         p.observe(1,"song",90,true,null);
