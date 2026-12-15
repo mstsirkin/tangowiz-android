@@ -9,8 +9,8 @@ public final class DisplayLabelKey {
     private static final Pattern LEADING_EL = Pattern.compile("^[\\s\\p{Z}]*el[\\s\\p{Z}]+(?=\\p{L})");
     private static final Pattern DE_ARTICLE = Pattern.compile("(?<![\\p{L}\\p{N}])(?:del|de[\\s\\p{Z}]+el)(?=[\\s\\p{Z}]+\\p{L})");
 
-    private static final Pattern TRAILING_NOTE = Pattern.compile("\\s*(?:\\([^()]*\\)|\\[[^\\[\\]]*\\])$");
-    private static final Pattern TRAILING_MILONGA = Pattern.compile("[\\s\\p{Z}]+milonga$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YEAR = Pattern.compile("(?<![0-9])(?:18|19|20)[0-9]{2}(?![0-9])");
+    private static final Pattern DANGLING_SEPARATOR = Pattern.compile("[-–—]+$");
     private static final String DISPLAY_PUNCTUATION = "[\\p{P}&&[^\\p{Ps}\\p{Pe}/]]";
     private static final Pattern DISPLAY_FORMATTING = formattingPunctuation(DISPLAY_PUNCTUATION);
     private static final Pattern WORK_FORMATTING = formattingPunctuation("\\p{P}");
@@ -18,6 +18,7 @@ public final class DisplayLabelKey {
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern DOUBLED_CONSONANT = Pattern.compile("(?<=[a-z])([bdfgjkmnpqstvwz])\\1+(?=[a-z])");
     private static final Pattern NTS_SPELLING = Pattern.compile("(?<=n)t(?=s)");
+    private static final Pattern NAME_APOSTROPHE = Pattern.compile("(?<=[\\p{L}\\p{M}])['‘’ʼ´`](?=\\p{L})");
 
     private static Pattern formattingPunctuation(String punctuation) {
         return Pattern.compile("(?<!\\p{N})" + punctuation + "|" + punctuation + "(?!\\p{N})");
@@ -35,6 +36,18 @@ public final class DisplayLabelKey {
         });
         return key.toString();
     }
+    public static String normalizeArtist(String value) {
+        return normalize(replaceNameApostrophes(value));
+    }
+
+    static String replaceNameApostrophes(String value) {
+        return NAME_APOSTROPHE.matcher(value).replaceAll(" ");
+    }
+
+    static boolean hasNameApostrophe(String value) {
+        return NAME_APOSTROPHE.matcher(value).find();
+    }
+
     public static String normalizeTitle(String value) {
         return titleKey(value, DISPLAY_FORMATTING);
     }
@@ -50,18 +63,42 @@ public final class DisplayLabelKey {
         text = NTS_SPELLING.matcher(text).replaceAll("");
         return SPACES.matcher(text).replaceAll("");
     }
-    /** Work-level ranking equivalence. Recording identities and labels retain their versions. */
-    public static String normalizeWorkTitle(String value) {
-        String title = value.trim();
-        while (true) {
-            String base = TRAILING_NOTE.matcher(title).replaceFirst("").trim();
-            base = TRAILING_MILONGA.matcher(base).replaceFirst("").trim();
-            if (base.isEmpty() || base.equals(title)) {
-                return titleKey(title, WORK_FORMATTING);
+    // Match balanced spans so a nested note is handled as a unit, and an
+    // unfinished bracket cannot swallow the rest of a title.
+    private static String withoutNotes(String value, boolean yearsOnly) {
+        if (value.indexOf('(') < 0 && value.indexOf('[') < 0) return value;
+        StringBuilder text = new StringBuilder();
+        StringBuilder closing = new StringBuilder();
+        int start = 0, copied = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '(' || ch == '[') {
+                if (closing.length() == 0) start = i;
+                closing.append(ch == '(' ? ')' : ']');
+            } else if (closing.length() > 0 && ch == closing.charAt(closing.length() - 1)) {
+                closing.setLength(closing.length() - 1);
+                if (closing.length() == 0 && (!yearsOnly || YEAR.matcher(value).region(start, i).find())) {
+                    text.append(value, copied, start).append(' ');
+                    copied = i + 1;
+                }
             }
-            title = base;
         }
+        if (copied == 0) return value;
+        String base = SPACES.matcher(text.append(value, copied, value.length())).replaceAll(" ").trim();
+        if (copied == value.length()) base = DANGLING_SEPARATOR.matcher(base).replaceFirst("").trim();
+        return base;
     }
+
+    static String withoutYearNotes(String value) {
+        String base = withoutNotes(value, true);
+        return base.isEmpty() ? value : base;
+    }
+
+    /** Ignore annotations in work comparison. Unbracketed years and genre words can be title text. */
+    public static String normalizeWorkTitle(String value) {
+        return titleKey(withoutNotes(value, false), WORK_FORMATTING);
+    }
+
     public static boolean equivalent(String a, String b) {
         String key = normalize(a);
         return !key.isEmpty() && key.equals(normalize(b));

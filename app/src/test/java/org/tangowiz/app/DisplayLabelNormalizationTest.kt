@@ -30,12 +30,12 @@ class DisplayLabelNormalizationTest {
   assertEquals("Desde el alma", candidate.display("title"))
   assertEquals("Desde el Alma", watchTitle("Desde el Alma [En Vivo]"))
   assertEquals(original, candidate.title)
-  assertEquals("Desde el Alma (En Vivo 2008)", watchTitle("Desde el Alma (En Vivo 2008)"))
+  assertEquals("Desde el Alma", watchTitle("Desde el Alma (En Vivo 2008)"))
  }
 
- @Test fun trailingGenreWordsCollapseWhenTheBaseTitleIsPresent() {
+ @Test fun trailingGenreWordsRemainWhenTheBaseTitleIsPresent() {
   for (genre in listOf("Milonga", "Tango", "Vals", "Tango Vals")) {
-   assertEquals("Cacareando", watchTitle("Cacareando ${genre}", "Cacareando"))
+   assertEquals("Cacareando $genre / Cacareando ?", watchTitle("Cacareando ${genre}", "Cacareando"))
   }
  }
 
@@ -54,7 +54,7 @@ class DisplayLabelNormalizationTest {
 
  @Test fun sharedAlternateNamesAndVersionNotesDoNotMergeDistinctLabels() {
   assertEquals("Shared / First (Shared) / Second (Shared) ?", watchTitle("Shared", "First (Shared)", "Second (Shared)"))
-  assertEquals("1951 / Pasional (1951) ?", watchTitle("1951", "Pasional (1951)"))
+  assertEquals("1951 / Pasional ?", watchTitle("1951", "Pasional (1951)"))
  }
 
  @Test fun watchShowsOneTitleForAnAlternateNameAndDropsGenreTags() {
@@ -63,10 +63,38 @@ class DisplayLabelNormalizationTest {
   assertEquals("Más allá",watchTitle("Más allá [TANGO]","Más allá"))
  }
 
- @Test fun watchKeepsRecordingVersionsAndDistinctWorkClaims() {
-  assertEquals("Pasional (1951)",watchTitle("Pasional (1951)"))
-  assertEquals("Desde el alma (Vals 1970) / Desde el alma ?",watchTitle("Desde el alma (Vals 1970)","Desde el alma"))
+ @Test fun watchHidesYearAnnotationsAndKeepsDistinctWorkClaims() {
+  assertEquals("Pasional",watchTitle("Pasional (1951)"))
+  assertEquals("Desde el alma",watchTitle("Desde el alma (Vals 1970)","Desde el alma"))
+  assertEquals("Depuis",watchTitle("Depuis","Depuis (En Vivo 2008)"))
   assertEquals("Argañaraz (Aquellas farras) / Sombras ?",watchTitle("Argañaraz (Aquellas farras)","Sombras"))
+ }
+
+ @Test fun phoneAndWatchShowOneTitleWhenTheRecordingYearIsAlreadyListed() {
+  val titles=listOf("Quema Esas Cartas (Vals 1974)", "Quemá esas cartas")
+  val candidate=Candidate("recording", "Donato Racciatti", titles.first(), year="1974",
+   metadataAlternatives=mapOf("title" to titles))
+  assertEquals("Quemá esas cartas", candidate.display("title"))
+  assertEquals("Quemá esas cartas", candidate.watchTitle())
+  assertEquals("1974", candidate.display("year"))
+  assertEquals(titles, candidate.labels("title"))
+ }
+
+ @Test fun yearNotesAreHiddenEvenWithoutARecordingDate() {
+  val original="Café 1900 [versión 1946] del Sur (Remastered 2000)"
+  val candidate=Candidate("recording","Orchestra",original)
+  assertEquals("Café 1900 del Sur",candidate.watchTitle())
+  assertEquals("Café 1900 del Sur",candidate.display("title"))
+  assertEquals("",candidate.display("year"))
+  assertEquals(listOf(original),candidate.labels("title"))
+  assertEquals("La Cachilla",watchTitle("La Cachilla-(1932)"))
+  assertEquals("Pasional",watchTitle("Pasional [1951] (tango)"))
+  assertEquals("Año 1943",watchTitle("Año 1943"))
+ }
+
+ @Test fun workEquivalentTitlesShowOnceAlongsideDistinctTitles() {
+  assertEquals("Tema A [Take 2] / Tema B ?", watchTitle("Tema A", "Tema A [Take 2]", "Tema B"))
+  assertEquals("Tema 1,2 / Tema 12 ?", watchTitle("Tema 1,2", "Tema 12"))
  }
 
  @Test fun watchKeepsTitleOrderWhenAnAlternateNameAppearsLater() {

@@ -27,12 +27,48 @@ class RecognitionTitleVariantsTest {
 
     @Test fun scoreGapTreatsDecoratedVersionsAsTheSameWork() {
         val best = Candidate("original", "Los Herederos del Compás", "Bella Ciao Milonga (original version)", score = .91)
-        val otherVersion = Candidate("percussion", "Los Herederos del Compás", "Bella Ciao [Percussion Version]", score = .90)
+        val otherVersion = Candidate("percussion", "Los Herederos del Compás", "Bella Ciao Milonga [Percussion Version]", score = .90)
         val plainTitle = Candidate("plain", "Los Herederos del Compás", "Bella Ciao Milonga", score = .89)
         val rival = Candidate("rival", "Los Herederos del Compás", "Otra milonga", score = .80)
 
         assertEquals(rival, Candidate.distinctRunner(best, listOf(best, otherVersion, plainTitle, rival)))
         assertEquals(false, best.sameRecording(otherVersion))
+    }
+
+    @Test fun bracketNotesAnywhereDoNotCompeteButBareYearsAndGenreWordsDo() {
+        val best = Candidate("a", "Orchestra", "Tema 1940", score = .91)
+        val annotated = Candidate("b", "Orchestra", "Tema [nota] (en vivo (toma 2)) 1940", score = .89)
+        val other = Candidate("c", "Orchestra", "Tema 1941", score = .87)
+        assertEquals(other, Candidate.distinctRunner(best, listOf(best, annotated, other)))
+        for (word in listOf("milonga", "tango", "vals")) {
+            val plain = best.copy(title = "Me llaman")
+            val full = other.copy(title = "Me llaman $word")
+            assertEquals(full, Candidate.distinctRunner(plain, listOf(plain, full)))
+        }
+    }
+
+    @Test fun champagneExceptionIsScopedToDiSarli() {
+        val full = Candidate("a", "Orquesta Carlos Di Sarli", "Champagne Tango (versión 1958)", year = "1958", score = .91)
+        val short = Candidate("b", "Carlos Di Sarli", "Champagne", score = .90)
+        val other = Candidate("c", "Otros Aires", "Champagne Milonga", score = .87)
+        val merged = OrchestraPresentation.merge(listOf(full, short, other)).first()
+        assertEquals("Champagne", full.watchTitle())
+        assertEquals("Champagne", merged.display("title"))
+        assertEquals("1958", merged.display("year"))
+        assertEquals(other, Candidate.distinctRunner(full, listOf(full, short, other)))
+        assertEquals("Champagne tango", Candidate("d", "Otro", "Champagne tango").watchTitle())
+        assertEquals("Champagne Milonga", other.watchTitle())
+        assertEquals(false, full.sameRecording(short))
+        assertEquals("Champagne Tango (versión 1958)", full.title)
+    }
+
+    @Test fun cleanHistoryUsesTheSameWorkException() {
+        fun observation(id: String, t: Double, title: String) = org.json.JSONObject()
+            .put("id", id).put("title", title).put("session", "one").put("orchestra", "Carlos Di Sarli")
+            .put("score", .8).put("audio_seconds", t).put("confidence_score", 99)
+            .put("clean_history", org.json.JSONObject().put("confirmed", true))
+        val rows = listOf(observation("a", 0.0, "Champagne Tango (versión 1958)"), observation("b", 30.0, "Champagne"))
+        assertEquals(1, CleanHistory.rows(rows, true).size)
     }
 
     @Test fun missingOrAmbiguousTitlesStillCompete() {

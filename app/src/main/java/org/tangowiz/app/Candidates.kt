@@ -38,7 +38,6 @@ data class Candidate(val id:String,val orchestra:String,val title:String,val sin
 object MetadataLabels{
  val fields=listOf("orchestra","title","singer","year")
  private val trailingTitleNote=Regex("""^(.+?)\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$""")
- private val trailingGenreWord=Regex("""^(.+?)\s+(?:tango\s+vals|tango|vals|milonga)$""",RegexOption.IGNORE_CASE)
  private val hiddenTitleNotes=setOf("tango","vals","tango vals","milonga","en vivo")
  private val recordingNote=Regex(
   """\p{N}|\b(?:version|live|vivo|directo|instrumental|vocal|take|toma|remaster\w*|grabacion|edit|mix|demo|acustic\w*|alternativ[ao]|arr(?:eglo)?)\b"""
@@ -49,9 +48,23 @@ object MetadataLabels{
   val prefix=Regex("(?iu)^(?:orquesta(?:\\s+t[ií]pica)?|orq\\.?(?:\\s+tip\\.?)?)\\s+")
   return value.replace(suffix, "").replace(prefix, "").trim().ifEmpty{value}
  }
- fun orchestraKey(candidate:Candidate):String?{val labels=resolve(candidate,"orchestra");if(labels.size!=1)return null;val label=labels.single();val key=folded(label).replace(Regex("^(?:orquesta(?: tipica)?|orq(?: tipica)?) +"),"");return key.takeIf{it.isNotEmpty()&&!label.contains('?')&&it !in setOf("unknown","unidentified","desconocido","desconocida","sin identificar","no identificado","not known")}}
+ fun orchestraKey(candidate:Candidate):String?{val labels=resolve(candidate,"orchestra");if(labels.size!=1)return null;val label=labels.single();val key=folded(DisplayLabelKey.replaceNameApostrophes(label)).replace(Regex("^(?:orquesta(?: tipica)?|orq(?: tipica)?) +"),"");return key.takeIf{it.isNotEmpty()&&!label.contains('?')&&it !in setOf("unknown","unidentified","desconocido","desconocida","sin identificar","no identificado","not known")}}
  private fun quality(value:String)=value.count{it.code>127}*4+(if(value.any{it.isLowerCase()}&&value.any{it.isUpperCase()})2 else 0)
- private fun equivalent(values:List<String>,field:String):List<String>{val choices=linkedMapOf<String,String>();for(v in values){val key=(if(field=="title")DisplayLabelKey.normalizeTitle(v) else DisplayLabelKey.normalize(v)).ifEmpty{"\u0000$v"};val old=choices[key];if(old==null||quality(v)>quality(old))choices[key]=v};return choices.values.toList()}
+ private fun equivalent(values:List<String>,field:String):List<String>{
+  val artist=field=="orchestra"||field=="singer"
+  fun labelQuality(value:String)=quality(value)+(if(artist&&DisplayLabelKey.hasNameApostrophe(value))1 else 0)
+  val choices=linkedMapOf<String,String>()
+  for(value in values){
+   val key=when {
+    artist -> DisplayLabelKey.normalizeArtist(value)
+    field=="title" -> DisplayLabelKey.normalizeTitle(value)
+    else -> DisplayLabelKey.normalize(value)
+   }.ifEmpty{"\u0000$value"}
+   val previous=choices[key]
+   if(previous==null||labelQuality(value)>labelQuality(previous))choices[key]=value
+  }
+  return choices.values.toList()
+ }
  fun resolve(candidate:Candidate,field:String):List<String>{var values=candidate.labels(field)
   if(field=="orchestra")values=values.map(::shortOrchestra)
   if(field=="singer")values=values.filterNot{it.trim().equals("instrumental",ignoreCase=true)}
@@ -62,27 +75,33 @@ object MetadataLabels{
   }
   return equivalent(values,field)
  }
+ // The Di Sarli sources use both names. Keep trailing genre words in other works.
+ private fun isChampagne(candidate: Candidate, key: String) =
+  key == "champagnetango" && orchestraKey(candidate) == "carlos di sarli"
+
+ fun workTitleKey(candidate: Candidate, title: String): String {
+  val key = DisplayLabelKey.normalizeWorkTitle(title)
+  return if (isChampagne(candidate, key)) "champagne" else key
+ }
+
  fun unambiguousTitleKey(candidate: Candidate): String? =
-  resolve(candidate, "title").map(DisplayLabelKey::normalizeWorkTitle)
+  resolve(candidate, "title").map { workTitleKey(candidate, it) }
    .distinct().singleOrNull()?.takeIf {
     it.isNotEmpty() && !it.all(Char::isDigit) && !genericTitle.matches(it)
    }
  private val genericTitle=Regex("""(?:unknown|untitled|desconocid[ao]|sinidentificar|sintitulo|(?:track|pista|дорожка)\d+)""")
  fun displayTitles(candidate:Candidate):List<String>{
-  val titles=resolve(candidate,"title").map { title ->
+  val titles=resolve(candidate,"title").map { raw ->
+   if(isChampagne(candidate,DisplayLabelKey.normalizeWorkTitle(raw)))return@map "Champagne"
+   val title=DisplayLabelKey.withoutYearNotes(raw)
    val note=trailingTitleNote.matchEntire(title)
    if(note!=null&&folded(note.groupValues[2].ifEmpty{note.groupValues[3]}) in hiddenTitleNotes)
     note.groupValues[1].trimEnd()
    else title
   }
-  val shownByKey=titles.associateBy{DisplayLabelKey.normalizeTitle(it)}
-  val withoutGenreWords=titles.map { title ->
-   val base=trailingGenreWord.matchEntire(title)?.groupValues?.get(1)
-   base?.let{shownByKey[DisplayLabelKey.normalizeTitle(it)]} ?: title
-  }
   val preferredTitles=mutableMapOf<String,String>()
   val alternateTitles=mutableMapOf<String,MutableSet<String>>()
-  for(title in withoutGenreWords){
+  for(title in titles){
    val note=trailingTitleNote.matchEntire(title) ?: continue
    val annotation=note.groupValues[2].ifEmpty{note.groupValues[3]}
    val foldedAnnotation=folded(annotation)
@@ -91,10 +110,11 @@ object MetadataLabels{
    val alternateKey=DisplayLabelKey.normalizeTitle(annotation)
    alternateTitles.getOrPut(alternateKey){linkedSetOf()}.add(title)
   }
-  return equivalent(withoutGenreWords.map{title->
+  return titles.map{title->
    val key=DisplayLabelKey.normalizeTitle(title)
    preferredTitles[key] ?: alternateTitles[key]?.singleOrNull() ?: title
-  },"title")
+  }.groupBy{title->DisplayLabelKey.normalizeWorkTitle(title).ifEmpty{"\u0000$title"}}
+   .values.map{it.maxWith(compareBy({title->trailingTitleNote.matches(title)},::quality))}
  }
  private data class DateLabel(val text:String,val from:java.time.LocalDate,val to:java.time.LocalDate)
  private fun dateLabel(value:String):DateLabel?=runCatching{

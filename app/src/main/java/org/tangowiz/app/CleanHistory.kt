@@ -139,11 +139,12 @@ internal object CleanHistory {
   val rows=input.map{row->
    val candidate=Candidate.fromJson(row)
    val acoustic=row.optJSONObject("clean_history")
+   val recording=candidate.copy(metadataAlternatives=emptyMap())
    Observation(row.optString("session"),row.optDouble("audio_seconds"),
     acoustic?.optDouble("score",candidate.score)?:candidate.score,
     acoustic?.optDouble("origin")?.takeIf{it.isFinite()},acoustic?.optBoolean("confirmed")?:false,
-    DisplayLabelKey.normalizeWorkTitle(candidate.title),MetadataLabels.orchestraKey(candidate.copy(metadataAlternatives=emptyMap())).orEmpty(),
-    DisplayLabelKey.normalize(candidate.singer),candidate.year,candidate.aliases+listOfNotNull(acoustic?.optString("group")?.takeIf{it.isNotBlank()}))
+    MetadataLabels.workTitleKey(recording,recording.title),MetadataLabels.orchestraKey(recording).orEmpty(),
+    DisplayLabelKey.normalizeArtist(candidate.singer),candidate.year,candidate.aliases+listOfNotNull(acoustic?.optString("group")?.takeIf{it.isNotBlank()}))
   }
   return plays(rows).map{members->
    val first=input[members.first()]
