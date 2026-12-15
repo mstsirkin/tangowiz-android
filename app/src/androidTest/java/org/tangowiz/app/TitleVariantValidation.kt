@@ -15,7 +15,7 @@ object TitleVariantValidation {
         try {
             val leader = Candidate("tanturi", "Ricardo Tanturi", "Y siempre igual", score = .9,
                 metadataAlternatives = mapOf("title" to listOf("Y… siempre igual?")))
-            val variant = Candidate("variant", "Second orchestra", "Y… siempre igual?", score = .85)
+            val variant = Candidate("variant", "Second orchestra", "Y… siempre igual? (1940) [Tango]", score = .85)
             val rival = Candidate("rival", "Aníbal Troilo", "Garras", "Alberto Marino", score = .8,
                 metadataAlternatives = mapOf("title" to listOf("Garras", "Pa que seguir"),
                     "singer" to listOf("Alberto Marino", "Francisco Fiorentino")))
@@ -24,12 +24,24 @@ object TitleVariantValidation {
             val rows = OrchestraPresentation.merge(ranked)
             check(rows == listOf(leader, rival)) { "Equivalent title still occupies a second row" }
 
+            val other = Candidate("other", leader.orchestra, "Alguien", "Hugo Duval", score = .3)
+            val pool = ranked + other
+            check(OrchestraPresentation.merge(pool).first().display("singer").contains("Duval"))
+            val policy = VibrationSignalPolicy()
+            policy.observe(0.0, leader.groupId, 99, true, null)
+            policy.observe(2.0, leader.groupId, 99, true, null)
+            val stable = OrchestraPresentation.merge(pool, leader.takeIf {
+                policy.isStableIdentification(2.0, it.groupId)
+            })
+            check(stable.first().display("singer").isEmpty())
+            check(stable.first().watchTitle() == "Y siempre igual" || stable.first().watchTitle() == "Y… siempre igual?")
+
             val screen = instrumentation.startActivitySync(
                 Intent(instrumentation.targetContext, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             activity = screen
             instrumentation.runOnMainSync {
-                LiveState.publish(RecognitionState(best = rows[0], second = rows[1]))
+                LiveState.publish(RecognitionState(best = stable[0], second = stable[1]))
             }
             instrumentation.waitForIdleSync()
             fun card(name: String): List<String> = texts(

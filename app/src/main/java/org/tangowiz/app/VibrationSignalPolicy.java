@@ -31,6 +31,7 @@ public final class VibrationSignalPolicy {
         last = now;
         boolean confident = identity != null && !identity.isEmpty() && confidence >= 70 && unambiguous;
         boolean rival = confident && !identified.isEmpty() && !identity.equals(identified);
+        if (!confident) { candidate = ""; since = Double.NaN; }
         if (rival) endingArmed = false;
         // A recently confirmed recording can end during a short confidence dip.
         // Warn on crossing its deadline, not only inside a single half-second match window.
@@ -43,7 +44,7 @@ public final class VibrationSignalPolicy {
                 ending = true; return Signal.ENDING;
             }
         }
-        if (!confident) { candidate = ""; since = Double.NaN; return Signal.NONE; }
+        if (!confident) return Signal.NONE;
         if (!identity.equals(candidate)) { candidate = identity; since = now; }
         if (!isStableIdentification(now, identity)) return Signal.NONE;
         if (!identity.equals(identified)) {

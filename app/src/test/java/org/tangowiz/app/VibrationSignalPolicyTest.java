@@ -54,6 +54,7 @@ public class VibrationSignalPolicyTest {
         p.observe(80,"song",90,true,null);p.observe(82,"song",90,true,null);
         assertEquals(NONE,p.observe(91.5,"song",90,true,predictor(1).prediction()));
         assertEquals(ENDING,p.observe(92,"song",60,false,predictor(1).prediction()));
+        assertFalse(p.isStableIdentification(92,"song"));
     }
     @Test public void aSkippedWindowCanCrossTheDeadlineWithoutLosingTheWarning() {
         VibrationSignalPolicy p=new VibrationSignalPolicy();
