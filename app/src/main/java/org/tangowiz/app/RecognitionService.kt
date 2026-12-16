@@ -384,7 +384,13 @@ class RecognitionService:Service(){
     val stableRecording=acousticBest?.takeIf { vibration.isStableIdentification(offset+1,it.groupId) }
     val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted,stableRecording).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=recordingLinks.attach(presented.firstOrNull());val second=recordingLinks.attach(presented.getOrNull(1))
     val winnerOnly=stableRecording!=null && best?.sameRecording(stableRecording)==true
-    synchronized(stateLock){if(active(token))LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))}
+    synchronized(stateLock){
+     if(active(token)){
+      // Capture the confidence decision even between watch updates and with haptics muted.
+      PhoneWatch.onIdentificationDecision(identification,stableRecording)
+      LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))
+     }
+    }
     val query=selectedResult?.optDouble("queryOffsetSeconds",(nextFrame[6]-1)*.5)?:((nextFrame[6]-1)*.5)
     val endingCandidate=warningCandidate?.let(endingReferences::candidate)
     val ending=if(settled&&audibleWindow&&warningCandidate!=null&&endingCandidate!=null){
