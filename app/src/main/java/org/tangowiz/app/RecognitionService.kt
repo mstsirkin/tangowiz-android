@@ -263,10 +263,11 @@ class RecognitionService:Service(){
    val fallbackResult=java.util.concurrent.atomic.AtomicReference<Triple<JSONObject,Long,Long>?>(null)
    val signalGeneration=java.util.concurrent.atomic.AtomicLong(0)
    // Matcher-context resets retain indexed timing. Offline musical endpoints
-   // are used only by warning consensus; the paired saved-phone replay guards this separation.
+   // are used for notifications only; the paired saved-phone replay guards this separation.
    val songEnd=SongEndPredictor()
    val shortWindowAgreement=ShortWindowAgreement()
    val vibration=VibrationSignalPolicy()
+   val identificationSignals=IdentificationSignals()
    val warningEnd=EndingConsensus()
    val endingReferences=EndingReferenceData.load(bundle!!)
    val recordingLinks=RecordingLinks.load(bundle!!)
@@ -304,7 +305,7 @@ class RecognitionService:Service(){
      val boundary=songEnd.takeReset(queryOffset.toDouble())
      if(boundary!=null){
       shortWindowAgreement.clear();agreementResult=null
-      vibration.clear();warningEnd.clearEvidence()
+      vibration.clear();identificationSignals.clear();warningEnd.clearEvidence()
       NativeEngine.reset(native);signalGeneration.incrementAndGet();fallbackResult.set(null)
       fallbackEarliestSample=sourceStart.toLong();lastLogged=null;logSecond=-60.0
       val transition=JSONObject().put("query_offset",queryOffset).put("predicted_end",boundary.endSeconds).put("group_id",boundary.identity).put("score",boundary.score).put("observations",boundary.observations).put("support_span_seconds",boundary.spanSeconds).put("last_confirmation_age_seconds",queryOffset-boundary.lastConfirmedSeconds)
@@ -384,11 +385,12 @@ class RecognitionService:Service(){
     val presented=if(!settled)emptyList() else OrchestraPresentation.merge(boosted,stableRecording).map{it.copy(confidence=ConfidenceCalibration.percent(bundle,it.rankingScore))}.filter{ConfidenceVisibility.visible(it.confidence)};val best=recordingLinks.attach(presented.firstOrNull());val second=recordingLinks.attach(presented.getOrNull(1))
     val winnerOnly=stableRecording!=null && best?.sameRecording(stableRecording)==true
     synchronized(stateLock){if(active(token))LiveState.publish(RecognitionState(listening=true,resident=true,phase="♪",best=best,second=second,seconds=offset+1))}
-    val ending=if(settled&&audibleWindow&&warningCandidate!=null){
-     val query=selectedResult?.optDouble("queryOffsetSeconds",(nextFrame[6]-1)*.5)?:((nextFrame[6]-1)*.5)
+    val query=selectedResult?.optDouble("queryOffsetSeconds",(nextFrame[6]-1)*.5)?:((nextFrame[6]-1)*.5)
+    val endingCandidate=warningCandidate?.let(endingReferences::candidate)
+    val ending=if(settled&&audibleWindow&&warningCandidate!=null&&endingCandidate!=null){
      val raw=selectedResult?.optJSONArray("candidates")
      val rival=raw?.let{rows->(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.firstOrNull{it.optString("id")!=warningCandidate.optString("id")}}
-     warningEnd.observe(query,offset+1,selectedResult?.optInt("frames")?:0,timelyWarning,endingReferences.candidate(warningCandidate),rival?.let{endingReferences.candidate(it)}) {
+     warningEnd.observe(query,offset+1,selectedResult?.optInt("frames")?:0,timelyWarning,endingCandidate,rival?.let{endingReferences.candidate(it)}) {
       // Independent seven-frame search on the matching speed stream, never the retained long window.
       val recent=if(adaptive!=null)adaptive.recentEndingResult(native,acousticBest!!.speed) else if(EndingVerificationStream.select(acousticBest!!.speed,1.0,false)==EndingVerificationStream.Stream.NORMAL)JSONObject(NativeEngine.recentResult(native,7)) else null
       if(recent?.optInt("frames")!=7)null else recent.optJSONArray("candidates")?.optJSONObject(0)?.let{endingReferences.candidate(it)}
@@ -397,10 +399,18 @@ class RecognitionService:Service(){
     val confirmed=identification==VibrationSignalPolicy.Signal.IDENTIFIED&&timelyWarning&&
      acousticBest!=null&&best?.sameRecording(acousticBest)==true
     if(best!=null&&(confirmed||(winnerOnly&&!lastWinnerOnly)||lastLogged==null||!best.sameRecording(lastLogged!!)||best.djRequested!=lastLogged!!.djRequested||best.djAvailable!=lastLogged!!.djAvailable||best.djVersion!=lastLogged!!.djVersion||offset-logSecond>=5)){val logged=best;val raw=selectedResult;io.execute{store.result(logged,second,offset+1,session,raw,confirmed,winnerOnly)};lastLogged=best;lastWinnerOnly=winnerOnly;logSecond=offset}
-    val signal=if(ending!=null)VibrationSignalPolicy.Signal.ENDING else identification
+    // History still receives every confirmation, even when the watch card
+    // and musical deadline describe a play we already announced.
+    val timely=queue.size<=2&&active(token)
+    val signal=when {
+     ending!=null -> VibrationSignalPolicy.Signal.ENDING
+     timely && identification==VibrationSignalPolicy.Signal.IDENTIFIED &&
+      !identificationSignals.shouldNotify(best.takeIf { confirmed },query,selectedResult?.optInt("frames")?:0,endingCandidate) ->
+       VibrationSignalPolicy.Signal.NONE
+     else -> identification
+    }
     // Audio backlog would make a timely warning arrive late in the room.
     if(signal!=VibrationSignalPolicy.Signal.NONE){
-     val timely=queue.size<=2&&active(token)
      val receipt=JSONObject().put("time",Instant.now().toString()).put("signal",signal.name).put("audio_seconds",offset+1).put("predicted_end",ending?.end?:JSONObject.NULL).put("timely",timely).put("phone_enabled",store.phoneVibrationEnabled(if(signal==VibrationSignalPolicy.Signal.IDENTIFIED)1 else 2)).put("watch_enabled",store.watchVibrationEnabled(if(signal==VibrationSignalPolicy.Signal.IDENTIFIED)1 else 2))
      io.execute{store.append(File(dir,"vibration-signals.jsonl"),receipt)}
      if(timely)PhoneWatch.vibrationSignal(signal)

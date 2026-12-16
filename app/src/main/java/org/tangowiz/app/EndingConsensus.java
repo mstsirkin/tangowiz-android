@@ -4,6 +4,11 @@ import java.util.*;
 public final class EndingConsensus {
  public static final class Candidate {
   public final String family,source;public final double score,reference,end,speed;
+  /** Project from the current fingerprint. The reference offset points to
+   * the first frame of the retained window, which may start mid-song. */
+  public double projectedEnd(double query,int frames){
+   return query-(frames-1)*.5*speed+(end-reference)*speed;
+  }
   public Candidate(String f,String s,double c,double r,double e,double v){family=f;source=s;score=c;reference=r;end=e;speed=v;}
  }
  public static final class Warning {
@@ -20,7 +25,7 @@ public final class EndingConsensus {
  private static double median(List<Double> x){Collections.sort(x);return (x.get((x.size()-1)/2)+x.get(x.size()/2))/2;}
  private void add(Candidate c,double query,double now,int frames){
   if(c==null||c.family==null||c.family.isEmpty()||c.source==null||c.source.isEmpty()||!Double.isFinite(c.score)||c.score<.45||frames<7||!Double.isFinite(c.speed)||c.speed<.85||c.speed>1.15||!Double.isFinite(c.reference)||c.reference<0||!Double.isFinite(c.end)||c.end<=c.reference)return;
-  double end=query-(frames-1)*.5*c.speed+(c.end-c.reference)*c.speed;
+  double end=c.projectedEnd(query,frames);
   if(!Double.isFinite(end)||end<now-3||end-now>180)return;
   Track tr=tracks.computeIfAbsent(c.source,k->new Track());
   if(tr.family!=null&&!tr.family.equals(c.family)){tr.history.clear();tr.sampled=Double.NEGATIVE_INFINITY;}
