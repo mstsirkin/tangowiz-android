@@ -29,7 +29,19 @@ object TitleVariantValidation {
             check(OrchestraPresentation.merge(pool).first().display("singer").contains("Duval"))
             val policy = VibrationSignalPolicy()
             policy.observe(0.0, leader.groupId, 99, true, null)
-            policy.observe(2.0, leader.groupId, 99, true, null)
+            val memory = WatchResultMemory()
+            fun fallback() = memory.result(null) { error("Unexpected live result") }
+            check(memory.result(other) { it.id } == other.id)
+            check(fallback() === org.json.JSONObject.NULL)
+            memory.onSignal(policy.observe(2.0, leader.groupId, 99, true, null), leader)
+            check(memory.result(other) { it.id } == other.id)
+            check((fallback() as org.json.JSONObject).getString("title") == "[${leader.watchTitle()}]")
+
+            val signals = IdentificationSignals()
+            val timing = EndingConsensus.Candidate("group", "source", .9, 20.0, 225.0, 1.0)
+            check(signals.shouldNotify(other, 100.0, 11, timing))
+            check(!signals.shouldNotify(other.copy(id = "alias"), 101.5, 13, timing))
+            check(signals.shouldNotify(other, 102.0, 13, timing))
             val stable = OrchestraPresentation.merge(pool, leader.takeIf {
                 policy.isStableIdentification(2.0, it.groupId)
             })
