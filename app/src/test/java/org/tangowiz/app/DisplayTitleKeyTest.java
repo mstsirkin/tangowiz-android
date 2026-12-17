@@ -5,6 +5,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 
 public final class DisplayTitleKeyTest {
+    @Test public void cardinalsUseFoldedWholeWords() {
+        assertEquals(DisplayLabelKey.normalizeTitle("¡TRÉS, Esquinas!"),
+                     DisplayLabelKey.normalizeTitle("3-esquinas"));
+        assertEquals(DisplayLabelKey.normalizeWorkTitle("DIECISÉIS toneladas"),
+                     DisplayLabelKey.normalizeWorkTitle("16 toneladas"));
+        assertNotEquals(DisplayLabelKey.normalizeTitle("Milonga"), DisplayLabelKey.normalizeTitle("1000onga"));
+    }
     @Test public void groupsReportedTitleVariants() {
         assertEquals(DisplayLabelKey.normalizeTitle("Adiós, Buenos Aires"),
                      DisplayLabelKey.normalizeTitle("Adiós Buenos Aires"));

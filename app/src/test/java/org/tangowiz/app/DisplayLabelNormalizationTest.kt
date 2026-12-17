@@ -107,13 +107,12 @@ class DisplayLabelNormalizationTest {
  @Test fun equivalentDisplayFormattingCollapses() {
   for((a,b) in listOf("C. T. V." to "CTV", "No te quiero más" to "Notequieromas",
    "María Remedios" to "MARIA REMEDIOS", "Cardo\u00a0azul" to "Cardo azul", "A, B" to "A B",
-   "A-B" to "A B")) {
+   "A-B" to "A B", "Anoche a las 4" to "Anoche a las cuatro", "De 6 a 7" to "De seis a siete")) {
    assertEquals("Expected equivalent display labels: $a / $b",1,labels(a,b).size)
   }
  }
- @Test fun wordsAndNumbersRemainDistinct() {
-  for((a,b) in listOf("Anoche a las 4" to "Anoche a las cuatro", "De 6 a 7" to "De seis a siete",
-   "De 6 a 7" to "De 6 a 8", "No te quiero más" to "Te quiero más")) {
+ @Test fun differentNumbersAndWordsRemainDistinct() {
+  for((a,b) in listOf("De 6 a 7" to "De 6 a 8", "No te quiero más" to "Te quiero más")) {
    assertEquals("Must retain distinct labels: $a / $b",2,labels(a,b).size)
   }
  }

@@ -14,6 +14,7 @@ public final class DisplayLabelKey {
     private static final String DISPLAY_PUNCTUATION = "[\\p{P}&&[^\\p{Ps}\\p{Pe}/]]";
     private static final Pattern DISPLAY_FORMATTING = formattingPunctuation(DISPLAY_PUNCTUATION);
     private static final Pattern WORK_FORMATTING = formattingPunctuation("\\p{P}");
+    private static final Pattern NUMBER_FORMATTING = Pattern.compile("[()\\[\\]|=]");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern DOUBLED_CONSONANT = Pattern.compile("(?<=[a-z])([bdfgjkmnpqstvwz])\\1+(?=[a-z])");
@@ -56,6 +57,11 @@ public final class DisplayLabelKey {
         String text = Normalizer.normalize(value, Normalizer.Form.NFKD).toLowerCase(Locale.ROOT);
         text = MARKS.matcher(text).replaceAll("");
         text = formatting.matcher(text).replaceAll(" ");
+        // Keep annotation text in the display key, but allow number variants
+        // to differ in how that text is delimited.
+        String plain = NUMBER_FORMATTING.matcher(text).replaceAll(" ");
+        String folded = SpanishCardinals.fold(SPACES.matcher(plain).replaceAll(" "));
+        if (folded.codePoints().anyMatch(Character::isDigit)) text = folded;
         text = LEADING_EL.matcher(text).replaceFirst("");
         text = DE_ARTICLE.matcher(text).replaceAll("de");
         // These spelling variants do not flatten Spanish consonant digraphs such as ll and rr.

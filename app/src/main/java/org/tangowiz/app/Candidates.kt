@@ -27,10 +27,10 @@ data class Candidate(val id:String,val orchestra:String,val title:String,val sin
   /** Strongest challenger for the song-identification score gap. */
   fun distinctRunner(best: Candidate?, candidates: List<Candidate>): Candidate? {
    if (best == null) return null
-   val titleKey = MetadataLabels.unambiguousTitleKey(best)
+   val title = MetadataLabels.WorkComparison(best)
    return candidates.asSequence()
     .filterNot { best.sameRecording(it) }
-    .filterNot { titleKey != null && titleKey == MetadataLabels.unambiguousTitleKey(it) }
+    .filterNot { title.matches(it) }
     .maxByOrNull { it.score }
   }
  }
@@ -90,6 +90,26 @@ object MetadataLabels{
     it.isNotEmpty() && !it.all(Char::isDigit) && !genericTitle.matches(it)
    }
  private val genericTitle=Regex("""(?:unknown|untitled|desconocid[ao]|sinidentificar|sintitulo|(?:track|pista|дорожка)\d+)""")
+ // A bare track number alone is weak evidence. Allow a spelled-out counterpart
+ // or a complete matching title when only one label brackets its subtitle.
+ class WorkComparison(private val leader: Candidate) {
+  private val work = unambiguousTitleKey(leader)
+  private val full by lazy(LazyThreadSafetyMode.NONE) { numberTitle(leader) }
+
+  private fun numberTitle(candidate: Candidate): String? =
+   candidate.labels("title").map(DisplayLabelKey::normalizeTitle).distinct().singleOrNull()
+    ?.takeIf { it.any(Char::isDigit) && !genericTitle.matches(it) }
+
+  fun matches(other: Candidate): Boolean {
+   if (work != null && work == unambiguousTitleKey(other)) return true
+   val key = full ?: return false
+   if (key.all(Char::isDigit) && listOf(leader, other).none { candidate ->
+     candidate.labels("title").any { title -> title.any(Char::isLetter) }
+    }) return false
+   return key == numberTitle(other)
+  }
+ }
+
  fun displayTitles(candidate:Candidate):List<String>{
   val titles=resolve(candidate,"title").map { raw ->
    if(isChampagne(candidate,DisplayLabelKey.normalizeWorkTitle(raw)))return@map "Champagne"
@@ -138,14 +158,14 @@ object OrchestraPresentation{
   val rows=mutableListOf<MutableList<Candidate>>();val byOrchestra=linkedMapOf<String,MutableList<Candidate>>()
   val recordings=mutableListOf<Candidate>();for(candidate in candidates.sortedByDescending{it.rankingScore})if(recordings.none{it.sameRecording(candidate)})recordings.add(candidate)
   val leader=recordings.firstOrNull() ?: return emptyList()
-  val leadingWork=MetadataLabels.unambiguousTitleKey(leader)
+  val leadingWork=MetadataLabels.WorkComparison(leader)
   val leadingOrchestra=MetadataLabels.orchestraKey(leader)
   for(candidate in recordings){
    val key=MetadataLabels.orchestraKey(candidate)
    // A second card should offer a different work. Retain the other orchestra's
    // candidates for different songs, and the lead orchestra's label evidence.
    if(candidate!==leader && key!=null && leadingOrchestra!=null && key!=leadingOrchestra &&
-      leadingWork!=null && leadingWork==MetadataLabels.unambiguousTitleKey(candidate))continue
+      leadingWork.matches(candidate))continue
    if(key==null){rows.add(mutableListOf(candidate));continue}
    val row=byOrchestra[key]
    if(row==null){val added=mutableListOf(candidate);byOrchestra[key]=added;rows.add(added)}else row.add(candidate)

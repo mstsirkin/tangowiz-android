@@ -24,6 +24,15 @@ object TitleVariantValidation {
             val rows = OrchestraPresentation.merge(ranked)
             check(rows == listOf(leader, rival)) { "Equivalent title still occupies a second row" }
 
+            val words = Candidate("words", "Ángel D’Agostino", "Tres Esquinas", score = .9,
+                metadataAlternatives = mapOf("title" to listOf("3 Esquinas", "¡TRÉS, ESQUINAS!")))
+            val digits = Candidate("digits", "Second orchestra", "3-esquinas", score = .85)
+            val different = rival.copy(title = "4 Esquinas", metadataAlternatives = emptyMap())
+            val numbers = listOf(words, digits, different)
+            check(Candidate.distinctRunner(words, numbers) == different)
+            check(OrchestraPresentation.merge(numbers) == listOf(words, different))
+            check(words.watchTitle() in words.labels("title"))
+
             val other = Candidate("other", leader.orchestra, "Alguien", "Hugo Duval", score = .3)
             val pool = ranked + other
             check(OrchestraPresentation.merge(pool).first().display("singer").contains("Duval"))
@@ -66,6 +75,12 @@ object TitleVariantValidation {
             val runner = card("runner")
             check(runner.any { it.contains("Garras / Pa que seguir") }) { "Distinct titles missing from runner card" }
             check(runner.any { it.contains("Alberto Marino / Francisco Fiorentino") }) { "Distinct singers missing from runner card" }
+            instrumentation.runOnMainSync {
+                LiveState.publish(RecognitionState(best = words, second = different))
+            }
+            instrumentation.waitForIdleSync()
+            check(card("best").count { it in words.labels("title") } == 1)
+            check("4 Esquinas" in card("runner"))
         } catch (error: Throwable) {
             failure = error
         } finally {
