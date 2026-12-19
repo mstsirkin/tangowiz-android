@@ -48,4 +48,16 @@ public class DisplayNamesTest {
         org.junit.Assert.assertEquals("", DisplayNames.singer("  INSTRUMENTAL  ", true));
         org.junit.Assert.assertEquals("Carlos Gardel", DisplayNames.singer("Carlos Gardel", true));
     }
+    @Test public void shortSingerUsesStageNameAndOmitsNotesOnlyInShortMode() {
+        for (String credit : new String[]{"Mario Corrales", "MARIO POMAR", "Mario Corrales (Mario Pomar)",
+                "Mario Pomar [Mario Corrales]", "Mario Corrales (voz [solista], 1940)"}) {
+            assertEquals("Pomar", DisplayNames.singer(credit, false));
+            assertEquals(credit, DisplayNames.singer(credit, true));
+        }
+        assertEquals("Dátila, Pomar", DisplayNames.singer("Pedro Dátila & Mario Corrales (Pomar)", false));
+        assertEquals("Podestá ?", DisplayNames.singer("Alberto Podestá [voz] ?", false));
+        assertEquals("[Pomar]", DisplayNames.singer("[Mario Corrales]", false));
+        assertEquals("José Corrales (voz", DisplayNames.singer("José Corrales (voz", false));
+        assertEquals("Corrales", DisplayNames.singer("José Corrales", false));
+    }
 }

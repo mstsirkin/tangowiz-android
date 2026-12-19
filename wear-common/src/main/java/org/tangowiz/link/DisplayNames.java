@@ -1,6 +1,7 @@
 package org.tangowiz.link;
 
 import java.util.Locale;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
@@ -44,10 +45,31 @@ public final class DisplayNames {
         return prefix + (firstName ? full : shortSingerCredit(full)) + suffix;
     }
 
+    // Verified display aliases only. A surname alone cannot identify a singer.
+    private static final Map<String, String> STAGE_NAMES = Map.of(
+            "mario corrales", "Pomar",
+            "mario celestino corrales", "Pomar",
+            "mario pomar", "Pomar");
+    private static final Pattern NOTE = Pattern.compile("\\([^()\\[\\]]*\\)|\\[[^()\\[\\]]*\\]");
+
     private static String shortSingerCredit(String full) {
+        // The phone wraps the entire previous identification in square brackets.
+        String plain = full;
+        while (NOTE.matcher(plain).find()) {
+            plain = NOTE.matcher(plain).replaceAll(" ").trim();
+        }
+        if (plain.isEmpty()) {
+            if (full.startsWith("[") && full.endsWith("]") && full.length() > 2) {
+                return "[" + singer(full.substring(1, full.length() - 1), false) + "]";
+            }
+            return full;
+        }
+        if (!plain.equals(full)) full = plain.replaceAll("\\s+", " ");
+        if (full.equalsIgnoreCase("instrumental")) return "";
         StringJoiner names = new StringJoiner(", ");
         for (String singer : SINGER_SEPARATOR.split(full, -1)) {
-            String last = surname(singer);
+            String last = STAGE_NAMES.get(singer.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT));
+            if (last == null) last = surname(singer);
             if (last == null) return full;
             names.add(last);
         }

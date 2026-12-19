@@ -108,6 +108,20 @@ object DisplayNamesValidation {
    check(WatchCache.state.getJSONObject("best").getString("singer")=="Alberto Podestá")
    check(!WatchCache.capturing)
    checks.put("missing preferred-name data retains the full orchestra; source singer and capture are untouched")
+   val alias = JSONObject(unknown.toString()).put("revision",unknown.getLong("revision")+1)
+   val original = "Mario Corrales (Mario Pomar)"
+   alias.getJSONObject("best").put("singer",original)
+   ui{WatchCache.accept(alias)}
+   frame()
+   ui{
+    check(singer().text.toString()=="Pomar")
+    check(singer().contentDescription.contains(original))
+    DisplayPreferences.singerFirstName=true
+    WatchCache.changed()
+   }
+   frame()
+   ui{check(singer().text.toString()==original)}
+   checks.put("short mode shows Pomar and full mode retains the original annotated singer")
   }catch(e:Throwable){failure=e}
   finally{
    runCatching{ui{dialog?.dismiss();display?.finishAndRemoveTask();controls?.finishAndRemoveTask();if(ownDisplay)DisplaySession.close(ctx)}}
