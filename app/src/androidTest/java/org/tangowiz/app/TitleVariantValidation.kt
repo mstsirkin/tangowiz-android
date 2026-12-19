@@ -24,6 +24,15 @@ object TitleVariantValidation {
             val rows = OrchestraPresentation.merge(ranked)
             check(rows == listOf(leader, rival)) { "Equivalent title still occupies a second row" }
 
+            val candil = Candidate("candil", "Carlos Di Sarli", "A la luz del candil", score = .9,
+                metadataAlternatives = mapOf("title" to listOf("A la luz del candil", "A la Luz de UN candil")))
+            val alternate = Candidate("alternate", "Florindo Sassone", "A la luz de un candil", score = .85)
+            val versions = listOf(candil, alternate, rival)
+            check(MetadataLabels.displayTitles(candil).size == 1 && candil.labels("title").size == 2)
+            check(Candidate.distinctRunner(candil, versions) == rival)
+            check(OrchestraPresentation.merge(versions) == listOf(candil, rival))
+            check(!candil.sameRecording(alternate))
+
             val words = Candidate("words", "Ángel D’Agostino", "Tres Esquinas", score = .9,
                 metadataAlternatives = mapOf("title" to listOf("3 Esquinas", "¡TRÉS, ESQUINAS!")))
             val digits = Candidate("digits", "Second orchestra", "3-esquinas", score = .85)

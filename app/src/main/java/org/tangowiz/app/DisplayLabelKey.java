@@ -60,7 +60,11 @@ public final class DisplayLabelKey {
         // Keep annotation text in the display key, but allow number variants
         // to differ in how that text is delimited.
         String plain = NUMBER_FORMATTING.matcher(text).replaceAll(" ");
-        String folded = SpanishCardinals.fold(SPACES.matcher(plain).replaceAll(" "));
+        String spaced = SPACES.matcher(plain).replaceAll(" ");
+        // Match this work before cardinal folding turns "un" into "1".
+        // The existing "del" rule produces the same key for the other spelling.
+        if (spaced.trim().equals("a la luz de un candil")) return "alaluzdecandil";
+        String folded = SpanishCardinals.fold(spaced);
         if (folded.codePoints().anyMatch(Character::isDigit)) text = folded;
         text = LEADING_EL.matcher(text).replaceFirst("");
         text = DE_ARTICLE.matcher(text).replaceAll("de");

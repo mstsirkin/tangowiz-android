@@ -103,6 +103,7 @@ class RecognitionTitleVariantsTest {
 
     @Test fun formattingAndSpellingVariantsShareWorkKeysAndDisplayLabels() {
         val pairs = listOf(
+            "A la luz del candil" to "A la Luz de UN candil",
             "Y siempre igual" to "Y… siempre igual",
             "Pa que seguir" to "Pa' que seguir",
             "Pipermint" to "Pippermint",
@@ -152,6 +153,7 @@ class RecognitionTitleVariantsTest {
 
     @Test fun orthographicNormalizationKeepsMeaningfulConsonantsAndNumbers() {
         for ((title, other) in listOf("Caro" to "Carro", "Cayo" to "Callo", "Tema 1.2" to "Tema 12",
+            "Historia del amor" to "Historia de un amor", "A la luz del candil" to "A la luz de una vela",
             "Tema 1/2" to "Tema 12", "Por las calles de la vida" to "Por las calles de mi vida")) {
             val a = Candidate("a", "First orchestra", title, score = .9)
             val b = Candidate("b", "Second orchestra", other, score = .8)

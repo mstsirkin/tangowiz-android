@@ -56,8 +56,13 @@ class FileReplayInstrumentation:Instrumentation(){
    val queue=WatchAudioInput::class.java.getDeclaredField("queue").apply{isAccessible=true}.get(WatchAudioInput) as LinkedBlockingDeque<WatchAudioInput.Block>
    val epoch=WatchAudioInput::class.java.getDeclaredField("generation").apply{isAccessible=true}.getLong(WatchAudioInput)
    val frames=pcm.size/4000;val began=SystemClock.elapsedRealtime();var maxLate=0L;var maxQueue=0
+   // Optional functional replay on slower emulators. Default playback stays real time.
+   val paced=args.getString("paced_emulator")=="true"
+   val blockMillis=if(paced) 2000L else 500L
+   report.put("paced_emulator",paced)
    for(frame in 0 until frames){
-    val due=began+(frame+1)*500L;val wait=due-SystemClock.elapsedRealtime();if(wait>0)Thread.sleep(wait)
+    val due=began+(frame+1)*blockMillis;val wait=due-SystemClock.elapsedRealtime();if(wait>0)Thread.sleep(wait)
+    if(paced) await("emulator input capacity",60000){queue.size<2 || LiveState.current.error.isNotBlank()}
     maxLate=maxOf(maxLate,SystemClock.elapsedRealtime()-due)
     check(LiveState.current.error.isBlank()){"Recognition service: ${LiveState.current.error}"}
     check(queue.offerLast(WatchAudioInput.Block("file-replay",frame.toLong(),pcm.copyOfRange(frame*4000,(frame+1)*4000),epoch))){"Input backlog overflow: cannot sustain playback rate"}
