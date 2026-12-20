@@ -7,7 +7,14 @@ class CleanHistoryTest {
  private fun row(at:Double,id:String="a",title:String="Nostalgias",orchestra:String="Example",score:Double=.8,
                  origin:Double?=0.0,confirmed:Boolean=false,session:String="one",date:String="") =
   CleanHistory.Observation(session,at,score,origin,confirmed,DisplayLabelKey.normalizeWorkTitle(title),
-   orchestra,"",date,setOf(id))
+   orchestra,"",date,setOf(id),MetadataLabels.variantKey(title))
+
+ @Test fun pluralVariantsJoinOnlyWithinTheSameOrchestra(){
+  val rows=listOf(row(0.0,"a","Remembranza","Malerba",confirmed=true),
+   row(5.0,"b","Remembranzas","Malerba",confirmed=true),
+   row(10.0,"c","Remembranza","Pugliese",confirmed=true))
+  assertEquals(listOf(listOf(0,1),listOf(2)),CleanHistory.plays(rows))
+ }
 
  @Test fun keepsConfirmedAndSustainedTracksAndRejectsShortGuesses(){
   val rows=listOf(row(0.0),row(1.0,"noise",title="Noise"),row(5.0),row(10.0),

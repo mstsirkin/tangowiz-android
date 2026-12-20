@@ -10,7 +10,7 @@ internal object CleanHistory {
 
  data class Observation(val session:String,val at:Double,val score:Double,val origin:Double?,
                         val confirmed:Boolean,val title:String,val orchestra:String,val singer:String,
-                        val date:String,val ids:Set<String>)
+                        val date:String,val ids:Set<String>,val variant:String?=null)
 
  private class Play(private val rows:List<Observation>) {
   val members = mutableListOf<Int>()
@@ -38,7 +38,8 @@ internal object CleanHistory {
  }
 
  private fun sameWork(a:Observation,b:Observation) =
-  a.title.isNotEmpty() && a.title==b.title && a.orchestra.isNotEmpty() && a.orchestra==b.orchestra
+  a.orchestra.isNotEmpty() && a.orchestra==b.orchestra &&
+   ((a.title.isNotEmpty() && a.title==b.title) || (a.variant!=null && a.variant==b.variant))
 
  private fun compatible(a:String,b:String)=a.isEmpty()||b.isEmpty()||a==b
  private val dateSeparator = Regex("[^0-9a-z]+")
@@ -144,7 +145,8 @@ internal object CleanHistory {
     acoustic?.optDouble("score",candidate.score)?:candidate.score,
     acoustic?.optDouble("origin")?.takeIf{it.isFinite()},acoustic?.optBoolean("confirmed")?:false,
     MetadataLabels.workTitleKey(recording,recording.title),MetadataLabels.orchestraKey(recording).orEmpty(),
-    DisplayLabelKey.normalizeArtist(candidate.singer),candidate.year,candidate.aliases+listOfNotNull(acoustic?.optString("group")?.takeIf{it.isNotBlank()}))
+    DisplayLabelKey.normalizeArtist(candidate.singer),candidate.year,candidate.aliases+listOfNotNull(acoustic?.optString("group")?.takeIf{it.isNotBlank()}),
+    MetadataLabels.variantKey(recording.title))
   }
   return plays(rows).map{members->
    val first=input[members.first()]

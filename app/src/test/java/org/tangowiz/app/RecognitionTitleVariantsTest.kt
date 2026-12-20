@@ -161,4 +161,43 @@ class RecognitionTitleVariantsTest {
             assertEquals(listOf(a, b), OrchestraPresentation.merge(listOf(a, b)))
         }
     }
+    @Test fun sameOrchestraTitleVariantsPreserveRecordingIdentityAndLabels() {
+        for ((a,b) in listOf("A Magaldi" to "Magaldi", "Remembranzas" to "Remembranza",
+            "D’Amor" to "Amor", "Historia del amor" to "Historia de un amor",
+            "Tres esquinas" to "3 esquina", "Dos rosas" to "2 rosa", "El 16" to "Dieciséis",
+            "La flor [V]" to "Flor", "Campo afuera - milonga" to "Campo afuera",
+            "Tema — tango" to "Tema", "Tema – vals" to "Tema", "Las margaritas" to "Margarita")) {
+            val first = Candidate("a","Gobbi",a,score=.92)
+            val second = Candidate("b","Gobbi",b,score=.89)
+            assertEquals(a, null, Candidate.distinctRunner(first,listOf(second)))
+            assertEquals(false, first.sameRecording(second))
+            val combined = first.copy(metadataAlternatives=mapOf("title" to listOf(a,b)))
+            assertEquals(listOf(a,b), combined.labels("title"))
+            assertEquals(true, combined.watchTitle() in listOf(a,b))
+        }
+    }
+
+    @Test fun broaderMatchesNeedSpecificTitlesAndSameKnownOrchestra() {
+        val first = Candidate("a","Gobbi","Remembranza")
+        for (name in listOf("Canaro", "", "Unknown")) {
+            val rival = Candidate("b",name,"Remembranzas")
+            assertEquals(rival,Candidate.distinctRunner(if(name=="Canaro") first else first.copy(orchestra=name),listOf(rival)))
+        }
+        for ((a,b) in listOf("Tres" to "Tre","Vals" to "Val","Una" to "Unas",
+            "Tema 1.2" to "Tema 12","Tema tango" to "Tema","Track 3" to "Tracks 3")) {
+            val rival=Candidate("b","Gobbi",b)
+            assertEquals(a,rival,Candidate.distinctRunner(first.copy(title=a),listOf(rival)))
+        }
+    }
+
+    @Test fun sharedCatalogVariantKeys() {
+        javaClass.getResourceAsStream("/title-variants.tsv")!!.bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                val (expected, a, b) = line.split('\t')
+                val left = DisplayLabelKey.variantTitle(a)
+                val right = DisplayLabelKey.variantTitle(b)
+                assertEquals(line, expected == "same", left.isNotEmpty() && left == right)
+            }
+        }
+    }
 }

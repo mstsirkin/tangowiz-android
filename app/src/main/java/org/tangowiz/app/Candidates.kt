@@ -90,10 +90,19 @@ object MetadataLabels{
     it.isNotEmpty() && !it.all(Char::isDigit) && !genericTitle.matches(it)
    }
  private val genericTitle=Regex("""(?:unknown|untitled|desconocid[ao]|sinidentificar|sintitulo|(?:track|pista|дорожка)\d+)""")
+ fun variantKey(title: String): String? =
+  DisplayLabelKey.variantTitle(title).takeIf { it.isNotEmpty() && !genericTitle.matches(it) &&
+   (!it.all(Char::isDigit) || title.any(Char::isLetter)) }
+
+ private fun variantWork(candidate: Candidate): String? =
+  resolve(candidate,"title").map(::variantKey).distinct().singleOrNull()
+
  // A bare track number alone is weak evidence. Allow a spelled-out counterpart
  // or a complete matching title when only one label brackets its subtitle.
  class WorkComparison(private val leader: Candidate) {
   private val work = unambiguousTitleKey(leader)
+  private val orchestra by lazy(LazyThreadSafetyMode.NONE) { orchestraKey(leader) }
+  private val variant by lazy(LazyThreadSafetyMode.NONE) { variantWork(leader) }
   private val full by lazy(LazyThreadSafetyMode.NONE) { numberTitle(leader) }
 
   private fun numberTitle(candidate: Candidate): String? =
@@ -102,6 +111,8 @@ object MetadataLabels{
 
   fun matches(other: Candidate): Boolean {
    if (work != null && work == unambiguousTitleKey(other)) return true
+   if (orchestra != null && orchestra == orchestraKey(other) &&
+       variant != null && variant == variantWork(other)) return true
    val key = full ?: return false
    if (key.all(Char::isDigit) && listOf(leader, other).none { candidate ->
      candidate.labels("title").any { title -> title.any(Char::isLetter) }
@@ -130,11 +141,13 @@ object MetadataLabels{
    val alternateKey=DisplayLabelKey.normalizeTitle(annotation)
    alternateTitles.getOrPut(alternateKey){linkedSetOf()}.add(title)
   }
-  return titles.map{title->
+  val distinctTitles = titles.map{title->
    val key=DisplayLabelKey.normalizeTitle(title)
    preferredTitles[key] ?: alternateTitles[key]?.singleOrNull() ?: title
   }.groupBy{title->DisplayLabelKey.normalizeWorkTitle(title).ifEmpty{"\u0000$title"}}
    .values.map{it.maxWith(compareBy({title->trailingTitleNote.matches(title)},::quality))}
+  if (distinctTitles.size < 2 || orchestraKey(candidate) == null) return distinctTitles
+  return distinctTitles.distinctBy { variantKey(it) ?: "\u0000$it" }
  }
  private data class DateLabel(val text:String,val from:java.time.LocalDate,val to:java.time.LocalDate)
  private fun dateLabel(value:String):DateLabel?=runCatching{

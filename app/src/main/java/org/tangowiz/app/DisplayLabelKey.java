@@ -109,6 +109,43 @@ public final class DisplayLabelKey {
         return titleKey(withoutNotes(value, false), WORK_FORMATTING);
     }
 
+    private static final Pattern GENRE_SUFFIX = Pattern.compile("[-–—]\\s*(?:vals|milonga|tango)\\s*$");
+    private static final Pattern SHORT_WORD = Pattern.compile(
+        "(?<![\\p{L}\\p{N}])(?:d['’ʼ]|(?:d|de|del|des|a|al|el|la|los|las|le|les|un|una|unos|unas)(?![\\p{L}\\p{N}]))");
+
+    // A recording/version note must not disappear in the catalog comparison.
+    private static final Pattern VERSION_NOTE = Pattern.compile(
+        "(?iu)[(\\[][^)\\]]*(?:\\d|\\b(?:version|versión|live|vivo|instrumental|vocal|take|toma|remaster)\\b)");
+    private static final Pattern GENERIC = Pattern.compile(
+        "(?:track|pista|дорожка)\\d+|unknown|untitled|desconocid[ao]|sinidentificar|sintitulo");
+
+    /** Additional comparison for candidates from one orchestra. Never display this text. */
+    static String variantTitle(String value) {
+        String base = Normalizer.normalize(VERSION_NOTE.matcher(value).find() ? value : withoutNotes(value, false), Normalizer.Form.NFKD)
+                .toLowerCase(Locale.ROOT);
+        base = MARKS.matcher(base).replaceAll("");
+        base = GENRE_SUFFIX.matcher(base).replaceFirst("");
+        String stripped = SHORT_WORD.matcher(base).replaceAll(" ");
+        String words = SPACES.matcher(WORK_FORMATTING.matcher(stripped).replaceAll(" ")).replaceAll(" ").trim();
+        // Fall back to the original comparison if nothing meaningful remains.
+        if (words.isEmpty() || words.equals("uno")) {
+            return SPACES.matcher(WORK_FORMATTING.matcher(base).replaceAll(" ")).replaceAll("");
+        }
+        StringBuilder result = new StringBuilder();
+        // Fold numbers first. In particular dos, tres, seis and their compounds
+        // must never be reduced to do, tre, sei or a truncated compound.
+        for (String word : SpanishCardinals.fold(words).split(" ")) {
+            if (word.endsWith("s") && word.length() > 1 && !word.equals("vals")
+                    && Character.isLetter(word.codePointBefore(word.length() - 1))) {
+                word = word.substring(0, word.length() - 1);
+            }
+            word = DOUBLED_CONSONANT.matcher(word).replaceAll("$1");
+            result.append(NTS_SPELLING.matcher(word).replaceAll(""));
+        }
+        String key = result.toString();
+        return GENERIC.matcher(key).matches() ? "" : key;
+    }
+
     public static boolean equivalent(String a, String b) {
         String key = normalize(a);
         return !key.isEmpty() && key.equals(normalize(b));
