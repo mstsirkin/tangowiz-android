@@ -10,7 +10,11 @@ data class Candidate(val id:String,val orchestra:String,val title:String,val sin
  val aliases: Set<String> get()=(sourceIds+id).filter{it.isNotBlank()}.toSet()
  fun sameRecording(other:Candidate)=groupId.isNotBlank()&&groupId==other.groupId||aliases.intersect(other.aliases).isNotEmpty()
  fun labels(field:String):List<String>{val scalar=when(field){"orchestra"->orchestra;"title"->title;"singer"->singer;"year"->year;else->""};return (metadataAlternatives[field].orEmpty()+scalar).map{it.trim()}.filter{it.isNotEmpty()}.distinct()}
- fun display(field:String):String=displayValues(if(field=="title") MetadataLabels.displayTitles(this) else MetadataLabels.resolve(this,field))
+ fun display(field:String):String=displayValues(when(field){
+  "title" -> MetadataLabels.displayTitles(this)
+  "orchestra" -> MetadataLabels.displayOrchestras(this)
+  else -> MetadataLabels.resolve(this,field)
+ })
  fun watchTitle():String=display("title")
  private fun displayValues(values:List<String>):String=values.joinToString(" / ")+
   (if(values.size>1)" ?" else "")
@@ -37,6 +41,9 @@ data class Candidate(val id:String,val orchestra:String,val title:String,val sin
 }
 object MetadataLabels{
  val fields=listOf("orchestra","title","singer","year")
+ private val genericTipico = Regex("""(?iu)\(\s*t[ií]p(?:ic[ao])?\.?\s*\)|\bt[ií]p(?:ic[ao])?\b\.?""")
+ private val cuartetoSuffix = Regex("""(?iu)\s+y\s+su\s+(?:cuarteto|quartetto)$""")
+ private val repeatedOrchestraSpaces = Regex("""\s{2,}""")
  private val trailingTitleNote=Regex("""^(.+?)\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$""")
  private val hiddenTitleNotes=setOf("tango","vals","tango vals","milonga","en vivo")
  private val recordingNote=Regex(
@@ -49,6 +56,14 @@ object MetadataLabels{
   return value.replace(suffix, "").replace(prefix, "").trim().ifEmpty{value}
  }
  fun orchestraKey(candidate:Candidate):String?{val labels=resolve(candidate,"orchestra");if(labels.size!=1)return null;val label=labels.single();val key=folded(DisplayLabelKey.replaceNameApostrophes(label)).replace(Regex("^(?:orquesta(?: tipica)?|orq(?: tipica)?) +"),"");return key.takeIf{it.isNotEmpty()&&!label.contains('?')&&it !in setOf("unknown","unidentified","desconocido","desconocida","sin identificar","no identificado","not known")}}
+ fun displayOrchestras(candidate:Candidate):List<String> {
+  val names = resolve(candidate, "orchestra").map { credit ->
+   val stripped = credit.replace(genericTipico, " ")
+   val name = if (stripped == credit) credit else stripped.trim().replace(repeatedOrchestraSpaces, " ")
+   name.replace(cuartetoSuffix, "").ifEmpty { credit }
+  }
+  return equivalent(names, "orchestra")
+ }
  private fun quality(value:String)=value.count{it.code>127}*4+(if(value.any{it.isLowerCase()}&&value.any{it.isUpperCase()})2 else 0)
  private fun equivalent(values:List<String>,field:String):List<String>{
   val artist=field=="orchestra"||field=="singer"

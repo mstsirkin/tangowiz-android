@@ -4,6 +4,40 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DisplayLabelNormalizationTest {
+ @Test fun displayShortensTheCuartetoCreditAndItsGenericTipicoForm() {
+  val plain = Candidate("recording", "Roberto Firpo y su Cuarteto", "Noche calurosa")
+  assertEquals("Roberto Firpo", plain.display("orchestra"))
+  assertEquals("roberto firpo y su cuarteto", MetadataLabels.orchestraKey(plain))
+  assertEquals(listOf("Roberto Firpo y su Cuarteto"), plain.labels("orchestra"))
+  val alternatives = plain.copy(metadataAlternatives = mapOf(
+   "orchestra" to listOf("Roberto Firpo", "Roberto Firpo Y SU QUARTETTO")
+  ))
+  assertEquals("Roberto Firpo", alternatives.display("orchestra"))
+  assertEquals("Roberto Firpo", plain.copy(orchestra = "Roberto Firpo y su Cuarteto Típico").display("orchestra"))
+  assertEquals("Roberto Firpo", plain.copy(orchestra = "Orquesta Típica Roberto Firpo").display("orchestra"))
+  for (suffix in listOf("y su Nuevo Cuarteto", "(Cuarteto)", "y su Cuarteto de Antes")) {
+   val credit = "Roberto Firpo $suffix"
+   assertEquals(credit, plain.copy(orchestra = credit).display("orchestra"))
+  }
+ }
+
+ @Test fun displayDropsStandaloneTipicoFromOtherOrchestraCredits() {
+  for ((credit, displayed) in listOf(
+   "Cuarteto Típico Roberto Firpo" to "Cuarteto Roberto Firpo",
+   "Roberto Firpo y su Nuevo Cuarteto Típico" to "Roberto Firpo y su Nuevo Cuarteto",
+   "Roberto Firpo (Tipica)" to "Roberto Firpo",
+   "Cuarteto Típ. Roberto Firpo" to "Cuarteto Roberto Firpo",
+   "Cuarteto TÍP. Roberto Firpo" to "Cuarteto Roberto Firpo",
+   "Cuarteto tip Roberto Firpo" to "Cuarteto Roberto Firpo",
+   "Roberto Firpo y su Cuarteto tip." to "Roberto Firpo",
+   "Los Tipicones" to "Los Tipicones"
+  )) {
+   val candidate = Candidate("recording", credit, "Noche calurosa")
+   assertEquals(displayed, candidate.display("orchestra"))
+   assertEquals(listOf(credit), candidate.labels("orchestra"))
+  }
+ }
+
  private fun watchTitle(vararg titles:String)=Candidate(
   "recording","Orchestra",titles.first(),metadataAlternatives=mapOf("title" to titles.toList())
  ).watchTitle()

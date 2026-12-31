@@ -101,12 +101,30 @@ object TitleVariantValidation {
             instrumentation.waitForIdleSync()
             check(card("best").count { it in words.labels("title") } == 1)
             check("4 Esquinas" in card("runner"))
+
+            val firpo = Candidate("firpo", "Roberto Firpo y su Cuarteto TÍP.", "Noche calurosa", score = .9)
+            val nuevo = Candidate("nuevo", "Roberto Firpo y su Nuevo Cuarteto Tip.", "Desde el alma", score = .8)
+            instrumentation.runOnMainSync {
+                LiveState.publish(RecognitionState(best = firpo, second = nuevo))
+            }
+            instrumentation.waitForIdleSync()
+            check("Roberto Firpo" in card("best") && firpo.orchestra !in card("best"))
+            check("Roberto Firpo y su Nuevo Cuarteto" in card("runner"))
+            check(MetadataLabels.orchestraKey(firpo) == "roberto firpo y su cuarteto tip")
+            check(firpo.labels("orchestra") == listOf(firpo.orchestra))
+            val orchestraMemory = WatchResultMemory()
+            val orchestraPolicy = VibrationSignalPolicy()
+            orchestraPolicy.observe(0.0, firpo.groupId, 99, true, null)
+            orchestraMemory.onSignal(orchestraPolicy.observe(2.0, firpo.groupId, 99, true, null), firpo)
+            val watchResult = orchestraMemory.result(null) { error("Unexpected live result") } as org.json.JSONObject
+            check(watchResult.getString("orchestra") == "[Roberto Firpo]")
         } catch (error: Throwable) {
             failure = error
         } finally {
             activity?.let { screen -> instrumentation.runOnMainSync { screen.finish() } }
             instrumentation.finish(if (failure == null) 0 else 1, Bundle().apply {
                 putString("title_variants", if (failure == null) "passed" else "failed")
+                if (failure == null) putString("orchestra_display", "passed")
                 failure?.let { putString("error", it.stackTraceToString()) }
             })
         }
